@@ -20,6 +20,27 @@ from app.utils.helpers import build_response
 router = APIRouter(prefix=settings.API_V1_PREFIX, tags=["Claims"])
 
 
+@router.get("/claims")
+def list_claims(db: Session = Depends(get_db)):
+    """Return the shared SQLite claims for the dashboard and claims explorer."""
+    try:
+        items = [claim_to_schema(claim).model_dump() for claim in get_all_claims(db)]
+        return build_response(
+            success=True,
+            message="Claims retrieved successfully",
+            data={"claims": items},
+        )
+    except Exception:
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content=build_response(
+                success=False,
+                message="Failed to retrieve claims from the database.",
+                data={},
+            ),
+        )
+
+
 @router.post("/claims/{claim_id}/category")
 def save_claim_category(
     claim_id: str,

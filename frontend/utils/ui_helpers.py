@@ -3,7 +3,11 @@
 from datetime import datetime
 import html
 import textwrap
+from typing import Any
 import streamlit as st
+
+BRAND_TEAL = "#0F766E"
+CHART_PALETTE = ["#0F766E", "#34A853", "#F59E0B", "#EF6C57", "#5267A5", "#35A9A0", "#9575CD"]
 
 _MONTH_ABBR: dict[int, str] = {
     1: "Jan",
@@ -308,6 +312,59 @@ def inject_global_styles() -> None:
     )
 
 
+def inject_custom_css() -> None:
+    """Compatibility entry point used by the dashboard and policy screens."""
+    inject_global_styles()
+
+
+def render_sidebar_chrome() -> None:
+    """Render the common navigation on pages that do not load overview data."""
+    try:
+        from utils.api_client import get_overview
+
+        result = get_overview()
+        data = result.get("data") or {}
+        total = int(data.get("total_claims") or 0)
+        label = "Saved SQLite dataset" if total else "No dataset loaded"
+    except Exception:
+        total, label = 0, "Backend unavailable"
+    render_sidebar(total_claims=total, dataset_label=label)
+
+
+def format_inr_compact(amount: int | float) -> str:
+    """Format a chart amount compactly in INR."""
+    value = float(amount or 0)
+    if abs(value) >= 10_000_000:
+        return f"₹{value / 10_000_000:.1f}Cr"
+    if abs(value) >= 100_000:
+        return f"₹{value / 100_000:.1f}L"
+    if abs(value) >= 1_000:
+        return f"₹{value / 1_000:.1f}K"
+    return format_inr(value)
+
+
+def apply_plotly_theme(fig: Any, height: int = 280) -> None:
+    """Apply the SpendSense chart palette and shared layout defaults."""
+    fig.update_layout(
+        height=height,
+        margin=dict(l=8, r=8, t=12, b=8),
+        font=dict(family="sans-serif", color="#374151"),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        colorway=CHART_PALETTE,
+    )
+
+
+def render_page_header(title: str, subtitle: str = "") -> None:
+    st.markdown(f'<h1 class="ss-page-title">{html.escape(title)}</h1>', unsafe_allow_html=True)
+    if subtitle:
+        st.caption(subtitle)
+
+
+def handle_api_error(exc: Exception, task: str = "loading data") -> None:
+    st.error(f"Could not finish {task}: {exc}")
+
+
 def render_sidebar(
     total_claims: int = 0,
     dataset_label: str = "No dataset loaded",
@@ -331,6 +388,10 @@ def render_sidebar(
         )
 
         st.page_link("pages/1_Upload_Overview.py", label="Overview")
+        st.page_link("pages/2_Spend_Dashboard.py", label="Spend Dashboard")
+        st.page_link("pages/3_Claims_Explorer.py", label="Claims Explorer")
+        st.page_link("pages/4_Policy_Review.py", label="Policy Review")
+        st.page_link("pages/5_Ask_SpendSense.py", label="Ask SpendSense")
 
         st.markdown(
             textwrap.dedent(
@@ -354,6 +415,7 @@ def render_kpi_card(
     icon_color: str = "#059669",
     subtext: str = "",
     compact_value: bool = False,
+    tone: str | None = None,
 ) -> None:
     """Render a single white KPI card matching the Upload & Overview mockup."""
     value_class = "ss-kpi-value-sm" if compact_value else "ss-kpi-value"
@@ -365,8 +427,12 @@ def render_kpi_card(
     )
     # Render each KPI component through Streamlit so HTML parser boundaries
     # cannot leak closing tags into the visible card content.
+    tone_colors = {"teal": "#0F766E", "red": "#DC2626"}
+    value_color = tone_colors.get(tone or "", icon_color)
     with st.container(border=True):
+        if icon:
+            st.caption(icon)
         st.markdown(f"**{safe_label}**")
-        st.markdown(f'<div class="{value_class}">{value_html}</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="{value_class}" style="color:{value_color}">{value_html}</div>', unsafe_allow_html=True)
         if subtext:
             st.caption(subtext)

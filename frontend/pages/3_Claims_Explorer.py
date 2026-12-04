@@ -23,11 +23,13 @@ from frontend.utils.claims_helper import (  # noqa: E402
     load_claims_data,
 )
 
-st.set_page_config(
-    page_title="Claims Explorer · SpendSense",
-    page_icon="🔎",
-    layout="wide",
-)
+# Guard page config when launched inside Anjan's unified frontend/app.py multipage shell
+if not st.session_state.get("spendsense_configured"):
+    st.set_page_config(
+        page_title="Claims Explorer · SpendSense",
+        page_icon="🔎",
+        layout="wide",
+    )
 
 PAGE_SIZE = 15
 
@@ -361,8 +363,8 @@ def _sort_arrow(col_key: str) -> str:
     return "↓" if st.session_state["ce_sort_desc"] else "↑"
 
 
-@st.cache_data(ttl=15, show_spinner=False)
-def _cached_load_claims() -> tuple[List[Dict[str, Any]], str]:
+def _load_live_claims() -> tuple[List[Dict[str, Any]], str]:
+    """Load fresh claims on every render so Policy Review & AI category changes appear immediately."""
     return load_claims_data()
 
 
@@ -381,10 +383,10 @@ def _flags_pills_html(flags: List[Dict[str, Any]]) -> str:
         return ""
     pills: List[str] = []
     for flag in flags:
-        code = flag.get("code", "")
-        if code == "DUPLICATE_CLAIM":
+        code = str(flag.get("code") or flag.get("rule_code") or "").upper()
+        if code in ("DUPLICATE_CLAIM", "DUPLICATE"):
             pills.append('<span class="ss-pill ss-flag-duplicate">⧉ Duplicate</span>')
-        elif code == "HIGH_VALUE_FINANCE_REVIEW":
+        elif code in ("HIGH_VALUE_FINANCE_REVIEW", "FINANCE_REVIEW"):
             pills.append('<span class="ss-pill ss-flag-high">◆ High Value</span>')
         else:
             pills.append('<span class="ss-pill ss-flag-policy">⚠ Policy Violation</span>')
@@ -413,6 +415,11 @@ def _render_sidebar_chrome(total_claims: int, flagged_pending: int, data_source:
             """,
             unsafe_allow_html=True,
         )
+        st.page_link("pages/1_Upload_Overview.py", label="Overview")
+        st.page_link("pages/2_Spend_Dashboard.py", label="Spend Dashboard")
+        st.page_link("pages/3_Claims_Explorer.py", label="Claims Explorer")
+        st.page_link("pages/4_Policy_Review.py", label="Policy Review")
+        st.page_link("pages/5_Ask_SpendSense.py", label="Ask SpendSense")
 
 
 def _render_claim_detail_card(
@@ -476,7 +483,7 @@ def _render_claim_detail_card(
             for flag in flags:
                 severity = str(flag.get("severity", "medium")).lower()
                 box_cls = "ss-flag-box-high" if severity == "high" else "ss-flag-box-medium"
-                code = flag.get("code", "FLAG")
+                code = flag.get("code") or flag.get("rule_code") or "FLAG"
                 reason = flag.get("reason", "")
                 st.markdown(
                     f'<div class="ss-flag-box {box_cls}"><strong>{escape_html(code)}</strong> — {escape_html(reason)}</div>',
@@ -509,7 +516,7 @@ def main() -> None:
     _init_session_state()
     _inject_spendsense_css()
 
-    all_claims, data_source = _cached_load_claims()
+    all_claims, data_source = _load_live_claims()
     if not all_claims:
         st.error("No expense claims found. Upload `expense_claims.csv` on the Upload & Overview page.")
         return
@@ -517,7 +524,8 @@ def main() -> None:
     flagged_pending = sum(
         1 for c in all_claims if c.get("is_flagged") and (c.get("review_status") or "Pending") == "Pending"
     )
-    _render_sidebar_chrome(len(all_claims), flagged_pending, data_source)
+    if not st.session_state.get("spendsense_configured"):
+        _render_sidebar_chrome(len(all_claims), flagged_pending, data_source)
 
     options = get_filter_options(all_claims)
 
@@ -527,7 +535,6 @@ def main() -> None:
         st.markdown('<h1 class="ss-page-title">Claims Explorer</h1>', unsafe_allow_html=True)
     with hdr_refresh:
         if st.button("🔄 Refresh", width="stretch"):
-            _cached_load_claims.clear()
             st.rerun()
     with hdr_reset:
         if st.button("Reset", on_click=_reset_filters, width="stretch"):

@@ -21,6 +21,7 @@ from utils.api_client import (  # noqa: E402
     reset_all_claims,
     reset_claim,
 )
+from utils.ui_helpers import render_sidebar_chrome  # noqa: E402
 
 STATUS_TABS = ["Pending", "Approved", "Rejected", "All"]
 
@@ -67,10 +68,30 @@ def _inject_styles() -> None:
         [data-testid="stHeader"] {
             background-color: #F7F8F6 !important;
         }
-        [data-testid="stToolbar"],
         .stDeployButton,
-        #MainMenu {
+        .stAppDeployButton,
+        [data-testid="stAppDeployButton"],
+        #MainMenu,
+        [data-testid="stMainMenu"] {
             display: none !important;
+        }
+        [data-testid="stExpandSidebarButton"],
+        [data-testid="collapsedControl"],
+        [data-testid="stSidebarCollapseButton"] {
+            visibility: visible !important;
+            opacity: 1 !important;
+        }
+        [data-testid="stExpandSidebarButton"] button,
+        [data-testid="collapsedControl"] button {
+            background-color: #FFFFFF !important;
+            color: #111827 !important;
+            border: 1px solid #D1D5DB !important;
+            border-radius: 8px !important;
+        }
+        [data-testid="stExpandSidebarButton"] svg,
+        [data-testid="collapsedControl"] svg {
+            fill: #111827 !important;
+            color: #111827 !important;
         }
         [data-testid="stMain"] p,
         [data-testid="stMain"] span,
@@ -466,6 +487,7 @@ def render_policy_review_page() -> None:
         pass
 
     _inject_styles()
+    render_sidebar_chrome()
 
     ok_sum, summary, err_sum = get_policy_summary()
     ok_flags, flagged_claims, err_flags = get_policy_flags()

@@ -15,6 +15,96 @@ DEFAULT_TIMEOUT_SECONDS: int = 30
 AI_TIMEOUT_SECONDS: int = 60
 
 
+class APIClientError(RuntimeError):
+    """Raised when a SpendSense API request fails."""
+
+
+class APIClient:
+    """Typed client for the dashboard APIs backed by the shared SQLite database."""
+
+    def __init__(self, base_url: str = API_BASE_URL) -> None:
+        self.base_url = base_url.rstrip("/")
+
+    def _get(self, path: str, params: dict[str, Any] | None = None) -> Any:
+        try:
+            with requests.Session() as session:
+                if "127.0.0.1" in self.base_url or "localhost" in self.base_url:
+                    session.trust_env = False
+                response = session.get(
+                    f"{self.base_url}/api/v1{path}",
+                    params=params,
+                    timeout=DEFAULT_TIMEOUT_SECONDS,
+                )
+            payload = response.json()
+        except (requests.RequestException, ValueError) as exc:
+            raise APIClientError(f"Could not contact SpendSense backend: {exc}") from exc
+        if not response.ok or not isinstance(payload, dict) or not payload.get("success"):
+            message = payload.get("message") if isinstance(payload, dict) else None
+            raise APIClientError(str(message or f"Request failed (HTTP {response.status_code})."))
+        return payload.get("data")
+
+    def get_dashboard_summary(self, department: str | None = None, month: str | None = None) -> dict[str, Any]:
+        return self._get("/dashboard/summary", {"department": department, "month": month}) or {}
+
+    def get_category_breakdown(self, department: str | None = None, month: str | None = None) -> list[dict[str, Any]]:
+        return self._get("/dashboard/category", {"department": department, "month": month}) or []
+
+    def get_department_breakdown(self, department: str | None = None, month: str | None = None) -> list[dict[str, Any]]:
+        return self._get("/dashboard/department", {"department": department, "month": month}) or []
+
+    def get_monthly_trend(self, department: str | None = None, month: str | None = None) -> list[dict[str, Any]]:
+        return self._get("/dashboard/monthly", {"department": department, "month": month}) or []
+
+
+def get_api_client() -> APIClient:
+    return APIClient()
+
+
+def _policy_request(method: str, path: str, **kwargs: Any) -> tuple[bool, Any, str]:
+    result = _request(method, path, **kwargs)
+    if result.get("success"):
+        return True, (result.get("data") or {}), str(result.get("message") or "Request completed")
+    return False, result.get("data"), str(result.get("message") or "Request failed")
+
+
+def get_policy_summary() -> tuple[bool, dict[str, Any], str]:
+    return _policy_request("GET", "/policy/summary")
+
+
+def get_policy_flags() -> tuple[bool, list[dict[str, Any]], str]:
+    ok, data, message = _policy_request("GET", "/policy/flags")
+    return ok, data if isinstance(data, list) else [], message
+
+
+def get_policy_rules() -> tuple[bool, list[dict[str, Any]], str]:
+    ok, data, message = _policy_request("GET", "/policy/rules")
+    return ok, data if isinstance(data, list) else [], message
+
+
+def _review_action(path: str, comment: str | None = None) -> tuple[bool, Any, str]:
+    return _policy_request("POST", path, json={"comment": comment or ""} if comment is not None else {})
+
+
+def approve_claim(claim_id: str, comment: str = "") -> tuple[bool, Any, str]:
+    return _review_action(f"/claims/{claim_id}/approve", comment)
+
+
+def reject_claim(claim_id: str, comment: str = "") -> tuple[bool, Any, str]:
+    return _review_action(f"/claims/{claim_id}/reject", comment)
+
+
+def reset_claim(claim_id: str) -> tuple[bool, Any, str]:
+    return _review_action(f"/claims/{claim_id}/reset")
+
+
+def reset_all_claims() -> tuple[bool, Any, str]:
+    return _review_action("/policy/reset-all")
+
+
+def ask_question(question: str) -> dict[str, Any]:
+    return _request("POST", "/ask", json={"question": question}, timeout=AI_TIMEOUT_SECONDS)
+
+
 def _error_response(message: str) -> dict[str, Any]:
     """Return a standard error dictionary matching the backend envelope."""
     return {
