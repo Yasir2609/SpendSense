@@ -62,6 +62,7 @@ def _inject_styles() -> None:
         [data-testid="stMain"] {
             background-color: #F7F8F6 !important;
             color: #111827 !important;
+            scrollbar-gutter: stable;
         }
         [data-testid="stHeader"] {
             background-color: #F7F8F6 !important;
@@ -371,6 +372,22 @@ def _inject_styles() -> None:
         div.stButton > button:disabled * {
             color: #0D5C4B !important;
         }
+        [class*="st-key-select_"] button:not(:disabled) {
+            background-color: #EEF5F2 !important;
+            color: #0D5C4B !important;
+            border: 1px solid #99C2B5 !important;
+        }
+        [class*="st-key-select_"] button:not(:disabled) * {
+            color: #0D5C4B !important;
+        }
+        [class*="st-key-select_"] button:not(:disabled):hover {
+            background-color: #0D5C4B !important;
+            color: #FFFFFF !important;
+            border-color: #0D5C4B !important;
+        }
+        [class*="st-key-select_"] button:not(:disabled):hover * {
+            color: #FFFFFF !important;
+        }
         </style>
         """,
         unsafe_allow_html=True,
@@ -450,19 +467,9 @@ def render_policy_review_page() -> None:
 
     _inject_styles()
 
-    if "policy_flash" in st.session_state:
-        ok, msg = st.session_state.pop("policy_flash")
-        cls = "ss-flash-ok" if ok else "ss-flash-err"
-        prefix = "✓" if ok else "✕"
-        st.markdown(
-            f'<div class="{cls}">{prefix} {html.escape(str(msg))}</div>',
-            unsafe_allow_html=True,
-        )
-
-    with st.spinner("Loading flagged claims..."):
-        ok_sum, summary, err_sum = get_policy_summary()
-        ok_flags, flagged_claims, err_flags = get_policy_flags()
-        ok_rules, rules, _ = get_policy_rules()
+    ok_sum, summary, err_sum = get_policy_summary()
+    ok_flags, flagged_claims, err_flags = get_policy_flags()
+    ok_rules, rules, _ = get_policy_rules()
 
     if not ok_sum or not ok_flags:
         st.markdown('<h1 class="ss-page-title">Policy Review</h1>', unsafe_allow_html=True)
@@ -526,11 +533,12 @@ def render_policy_review_page() -> None:
             ]
 
             if not filtered:
+                st.session_state["selected_claim_id"] = None
                 st.info(f"No {active_tab.lower()} flagged claims right now.")
             else:
                 selected_id: Optional[str] = st.session_state.get("selected_claim_id")
-                all_ids = {item["claim"]["claim_id"] for item in flagged_claims}
-                if selected_id not in all_ids:
+                filtered_ids = {item["claim"]["claim_id"] for item in filtered}
+                if selected_id not in filtered_ids:
                     selected_id = filtered[0]["claim"]["claim_id"]
                     st.session_state["selected_claim_id"] = selected_id
 
@@ -549,13 +557,22 @@ def render_policy_review_page() -> None:
                         st.rerun()
 
     with right_col:
+        if "policy_flash" in st.session_state:
+            ok, msg = st.session_state.pop("policy_flash")
+            cls = "ss-flash-ok" if ok else "ss-flash-err"
+            prefix = "✓" if ok else "✕"
+            st.markdown(
+                f'<div class="{cls}">{prefix} {html.escape(str(msg))}</div>',
+                unsafe_allow_html=True,
+            )
+
         with st.container(border=True):
             st.markdown('<div class="ss-panel-header">Decision</div>', unsafe_allow_html=True)
 
             selected_id = st.session_state.get("selected_claim_id")
             selected_item = next(
-                (item for item in flagged_claims if item["claim"]["claim_id"] == selected_id),
-                flagged_claims[0] if flagged_claims else None,
+                (item for item in filtered if item["claim"]["claim_id"] == selected_id),
+                filtered[0] if filtered else None,
             )
 
             if not selected_item:
