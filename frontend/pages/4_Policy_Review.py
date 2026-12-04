@@ -60,12 +60,12 @@ def _inject_styles() -> None:
         .stApp,
         [data-testid="stAppViewContainer"],
         [data-testid="stMain"] {
-            background-color: #F7F8F6 !important;
+            background-color: #F2F4F1 !important;
             color: #111827 !important;
             scrollbar-gutter: stable;
         }
         [data-testid="stHeader"] {
-            background-color: #F7F8F6 !important;
+            background-color: #F2F4F1 !important;
         }
         .stDeployButton,
         .stAppDeployButton,
@@ -123,10 +123,13 @@ def _inject_styles() -> None:
             padding-bottom: 2rem;
             max-width: 1240px;
         }
-        [data-testid="stVerticalBlockBorderWrapper"] {
+        [data-testid="stVerticalBlockBorderWrapper"],
+        [data-testid="stVerticalBlock"]:has(> [data-testid="stElementContainer"] .ss-panel-header),
+        div:has(> [data-testid="stVerticalBlock"] > [data-testid="stElementContainer"] .ss-panel-header) {
             background-color: #FFFFFF !important;
             border: 1px solid #E5E7EB !important;
             border-radius: 14px !important;
+            box-shadow: 0 1px 3px rgba(16, 24, 40, 0.05) !important;
         }
         [data-testid="stAlert"],
         [data-testid="stAlertContainer"] {
@@ -159,10 +162,15 @@ def _inject_styles() -> None:
             font-weight: 600;
             margin-bottom: 0.9rem;
         }
-        [data-testid="stExpander"] {
+        [data-testid="stExpander"],
+        [data-testid="stExpander"] details,
+        [data-testid="stExpanderDetails"] {
             background-color: #FFFFFF !important;
-            border: 1px solid #E5E7EB !important;
             border-radius: 12px !important;
+        }
+        [data-testid="stExpander"] {
+            border: 1px solid #E5E7EB !important;
+            box-shadow: 0 1px 3px rgba(16, 24, 40, 0.05) !important;
         }
         [data-testid="stExpander"] summary,
         [data-testid="stExpander"] summary * {
@@ -205,8 +213,11 @@ def _inject_styles() -> None:
             display: flex;
             justify-content: space-between;
             align-items: flex-start;
-            box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
+            box-shadow: 0 1px 3px rgba(16, 24, 40, 0.05);
         }
+        .ss-kpi-card-pending { background: #FFFDF7; border-color: #FDE68A; }
+        .ss-kpi-card-approved { background: #F5FCF8; border-color: #BBF7D0; }
+        .ss-kpi-card-rejected { background: #FFF8F8; border-color: #FECACA; }
         .ss-kpi-label {
             font-size: 0.75rem;
             font-weight: 600;
@@ -392,20 +403,24 @@ def _inject_styles() -> None:
         div.stButton > button:disabled * {
             color: #0D5C4B !important;
         }
-        [class*="st-key-select_"] button:not(:disabled) {
-            background-color: #EEF5F2 !important;
+        [class*="st-key-select_"] div.stButton > button[kind="secondary"]:not(:disabled),
+        [class*="st-key-select_"] div.stButton > button[data-testid="stBaseButton-secondary"]:not(:disabled) {
+            background-color: #E6F2EE !important;
             color: #0D5C4B !important;
-            border: 1px solid #99C2B5 !important;
+            border: 1px solid #86BBAE !important;
         }
-        [class*="st-key-select_"] button:not(:disabled) * {
+        [class*="st-key-select_"] div.stButton > button[kind="secondary"]:not(:disabled) *,
+        [class*="st-key-select_"] div.stButton > button[data-testid="stBaseButton-secondary"]:not(:disabled) * {
             color: #0D5C4B !important;
         }
-        [class*="st-key-select_"] button:not(:disabled):hover {
+        [class*="st-key-select_"] div.stButton > button[kind="secondary"]:not(:disabled):hover,
+        [class*="st-key-select_"] div.stButton > button[data-testid="stBaseButton-secondary"]:not(:disabled):hover {
             background-color: #0D5C4B !important;
             color: #FFFFFF !important;
             border-color: #0D5C4B !important;
         }
-        [class*="st-key-select_"] button:not(:disabled):hover * {
+        [class*="st-key-select_"] div.stButton > button[kind="secondary"]:not(:disabled):hover *,
+        [class*="st-key-select_"] div.stButton > button[data-testid="stBaseButton-secondary"]:not(:disabled):hover * {
             color: #FFFFFF !important;
         }
         </style>
@@ -418,21 +433,19 @@ def _render_kpi_cards(summary: Dict[str, Any]) -> None:
     """Render the 3 top KPI summary cards (Pending, Approved, Rejected)."""
     k1, k2, k3 = st.columns(3, gap="medium")
     cards = [
-        (k1, "PENDING", summary["pending_count"], "&#9719;", "ss-kpi-pending"),
-        (k2, "APPROVED", summary["approved_count"], "&#10003;", "ss-kpi-approved"),
-        (k3, "REJECTED", summary["rejected_count"], "&#10005;", "ss-kpi-rejected"),
+        (k1, "PENDING", summary["pending_count"], "&#9719;", "ss-kpi-pending", "ss-kpi-card-pending"),
+        (k2, "APPROVED", summary["approved_count"], "&#10003;", "ss-kpi-approved", "ss-kpi-card-approved"),
+        (k3, "REJECTED", summary["rejected_count"], "&#10005;", "ss-kpi-rejected", "ss-kpi-card-rejected"),
     ]
-    for col, label, value, icon_html, icon_cls in cards:
+    for col, label, value, icon_html, icon_cls, card_cls in cards:
         col.markdown(
-            f"""
-            <div class="ss-kpi-card">
-                <div>
-                    <div class="ss-kpi-label">{label}</div>
-                    <div class="ss-kpi-value">{value}</div>
-                </div>
-                <span class="ss-kpi-icon {icon_cls}">{icon_html}</span>
-            </div>
-            """,
+            (
+                f'<div class="ss-kpi-card {card_cls}">'
+                f'<div><div class="ss-kpi-label">{label}</div>'
+                f'<div class="ss-kpi-value">{value}</div></div>'
+                f'<span class="ss-kpi-icon {icon_cls}">{icon_html}</span>'
+                f"</div>"
+            ),
             unsafe_allow_html=True,
         )
 
