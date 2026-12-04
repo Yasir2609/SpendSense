@@ -66,6 +66,76 @@ def _inject_spendsense_css() -> None:
             max-width: 1380px;
         }
 
+        /* High-contrast light surfaces for buttons, inputs, and dropdowns (prevents dark-theme black-on-black) */
+        [data-testid="stMain"] .stButton > button,
+        [data-testid="stMain"] .stDownloadButton > button {
+            background-color: #FFFFFF !important;
+            color: #0F172A !important;
+            border: 1px solid #CBD5E1 !important;
+            border-radius: 8px !important;
+            font-weight: 600 !important;
+            box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04) !important;
+            transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+        }
+        [data-testid="stMain"] .stButton > button *,
+        [data-testid="stMain"] .stDownloadButton > button * {
+            color: inherit !important;
+        }
+        [data-testid="stMain"] .stButton > button:hover,
+        [data-testid="stMain"] .stDownloadButton > button:hover {
+            background-color: #F0FDFA !important;
+            border-color: #0D9488 !important;
+            color: #0F766E !important;
+        }
+        [data-testid="stMain"] .stButton > button:disabled {
+            background-color: #F8FAFC !important;
+            color: #94A3B8 !important;
+            border-color: #E2E8F0 !important;
+            opacity: 1 !important;
+        }
+        [data-testid="stMain"] [data-baseweb="input"] > div,
+        [data-testid="stMain"] [data-baseweb="select"] > div {
+            background-color: #FFFFFF !important;
+            color: #0F172A !important;
+            border: 1px solid #CBD5E1 !important;
+            border-radius: 8px !important;
+        }
+        [data-testid="stMain"] [data-baseweb="input"] input,
+        [data-testid="stMain"] [data-baseweb="select"] span,
+        [data-testid="stMain"] [data-baseweb="select"] div {
+            color: #0F172A !important;
+            -webkit-text-fill-color: #0F172A !important;
+        }
+        [data-testid="stMain"] [data-baseweb="input"] input::placeholder {
+            color: #64748B !important;
+            -webkit-text-fill-color: #64748B !important;
+            opacity: 1 !important;
+        }
+        [data-testid="stMain"] [data-baseweb="select"] svg {
+            fill: #475569 !important;
+        }
+        [data-baseweb="popover"],
+        [data-baseweb="popover"] ul,
+        [data-baseweb="popover"] [role="listbox"],
+        [data-baseweb="popover"] [role="option"] {
+            background-color: #FFFFFF !important;
+            color: #0F172A !important;
+        }
+        [data-baseweb="popover"] [role="option"]:hover,
+        [data-baseweb="popover"] [aria-selected="true"] {
+            background-color: #F0FDFA !important;
+            color: #0F766E !important;
+        }
+
+        /* Crisp white rounded cards for bordered containers */
+        [data-testid="stMain"] [data-testid="stVerticalBlockBorderWrapper"] {
+            background-color: #FFFFFF !important;
+            border: 1px solid #E6E8E4 !important;
+            border-radius: 14px !important;
+            padding: 12px 16px !important;
+            box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03) !important;
+        }
+
         /* Sidebar matching SpendSense dark teal */
         [data-testid="stSidebar"] {
             background-color: #0D2426;
@@ -357,81 +427,79 @@ def _render_claim_detail_card(
     if claim.get("ai_categorised"):
         cat_html += ' <span class="ss-pill ss-flag-duplicate">AI Suggested</span>'
 
-    st.markdown('<div class="ss-card">', unsafe_allow_html=True)
-    head_left, head_right = st.columns([5, 1])
-    with head_left:
-        st.markdown(
-            f"""
-            <div class="ss-detail-header">
-                <div>
-                    <div class="ss-cell-sub">{escape_html(claim['claim_id'])} · {escape_html(format_display_date(claim['claim_date']))}</div>
-                    <div style="font-size:20px; font-weight:700; color:#0F172A;">{escape_html(claim['employee_name'])} <span class="ss-cell-sub">({escape_html(claim['employee_id'])})</span></div>
-                    <div class="ss-cell-sub">{escape_html(claim['department'])} · {escape_html(claim['description'])}</div>
-                </div>
-                <div style="text-align:right;">
-                    <div class="ss-detail-amount">{escape_html(format_inr(claim['amount_inr']))}</div>
-                    <div style="margin-top:4px;">{_status_pill_html(status)} {_flags_pills_html(flags)}</div>
-                </div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-    with head_right:
-        if st.button("✕ Close", key="close_detail_btn", width="stretch"):
-            st.session_state["ce_selected_claim_id"] = None
-            st.rerun()
-
-    m1, m2, m3 = st.columns(3)
-    with m1:
-        st.markdown(f"<div class='ss-cell-sub'>Category</div><div class='ss-cell-main'>{cat_html}</div>", unsafe_allow_html=True)
-    with m2:
-        st.markdown(
-            f"<div class='ss-cell-sub'>Merchant</div><div class='ss-cell-main'>{escape_html(claim['merchant'])}</div>",
-            unsafe_allow_html=True,
-        )
-    with m3:
-        st.markdown(
-            f"<div class='ss-cell-sub'>Payment Mode</div><div class='ss-cell-main'>{escape_html(claim['payment_mode'])}</div>",
-            unsafe_allow_html=True,
-        )
-
-    st.markdown("<div style='height:10px;'></div>", unsafe_allow_html=True)
-    st.markdown("**Policy & Duplicate Flags**")
-    if not flags:
-        st.success("No policy violations or duplicate flags detected for this claim.")
-    else:
-        for flag in flags:
-            severity = str(flag.get("severity", "medium")).lower()
-            box_cls = "ss-flag-box-high" if severity == "high" else "ss-flag-box-medium"
-            code = flag.get("code", "FLAG")
-            reason = flag.get("reason", "")
+    with st.container(border=True):
+        head_left, head_right = st.columns([5, 1])
+        with head_left:
             st.markdown(
-                f'<div class="ss-flag-box {box_cls}"><strong>{escape_html(code)}</strong> — {escape_html(reason)}</div>',
+                f"""
+                <div class="ss-detail-header">
+                    <div>
+                        <div class="ss-cell-sub">{escape_html(claim['claim_id'])} · {escape_html(format_display_date(claim['claim_date']))}</div>
+                        <div style="font-size:20px; font-weight:700; color:#0F172A;">{escape_html(claim['employee_name'])} <span class="ss-cell-sub">({escape_html(claim['employee_id'])})</span></div>
+                        <div class="ss-cell-sub">{escape_html(claim['department'])} · {escape_html(claim['description'])}</div>
+                    </div>
+                    <div style="text-align:right;">
+                        <div class="ss-detail-amount">{escape_html(format_inr(claim['amount_inr']))}</div>
+                        <div style="margin-top:4px;">{_status_pill_html(status)} {_flags_pills_html(flags)}</div>
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+        with head_right:
+            if st.button("✕ Close", key="close_detail_btn", width="stretch"):
+                st.session_state["ce_selected_claim_id"] = None
+                st.rerun()
+
+        m1, m2, m3 = st.columns(3)
+        with m1:
+            st.markdown(f"<div class='ss-cell-sub'>Category</div><div class='ss-cell-main'>{cat_html}</div>", unsafe_allow_html=True)
+        with m2:
+            st.markdown(
+                f"<div class='ss-cell-sub'>Merchant</div><div class='ss-cell-main'>{escape_html(claim['merchant'])}</div>",
+                unsafe_allow_html=True,
+            )
+        with m3:
+            st.markdown(
+                f"<div class='ss-cell-sub'>Payment Mode</div><div class='ss-cell-main'>{escape_html(claim['payment_mode'])}</div>",
                 unsafe_allow_html=True,
             )
 
-        dup_ids = claim.get("duplicate_of") or []
-        if dup_ids:
-            st.markdown("**Matching Duplicate Claim(s)**")
-            for dup_id in dup_ids:
-                match = all_claims_by_id.get(dup_id)
-                if match:
-                    st.info(
-                        f"**{match['claim_id']}** · {match['employee_name']} ({match['employee_id']}) · "
-                        f"{format_display_date(match['claim_date'])} · {match['merchant']} · "
-                        f"{format_inr(match['amount_inr'])} · Status: **{match.get('review_status', 'Pending')}**"
-                    )
+        st.markdown("<div style='height:10px;'></div>", unsafe_allow_html=True)
+        st.markdown("**Policy & Duplicate Flags**")
+        if not flags:
+            st.success("No policy violations or duplicate flags detected for this claim.")
+        else:
+            for flag in flags:
+                severity = str(flag.get("severity", "medium")).lower()
+                box_cls = "ss-flag-box-high" if severity == "high" else "ss-flag-box-medium"
+                code = flag.get("code", "FLAG")
+                reason = flag.get("reason", "")
+                st.markdown(
+                    f'<div class="ss-flag-box {box_cls}"><strong>{escape_html(code)}</strong> — {escape_html(reason)}</div>',
+                    unsafe_allow_html=True,
+                )
 
-    comment = claim.get("review_comment") or ""
-    st.markdown("**Reviewer Comment**")
-    if status == "Approved":
-        st.success(comment or "Approved by Finance Reviewer.")
-    elif status == "Rejected":
-        st.error(comment or "Rejected by Finance Reviewer.")
-    else:
-        st.caption(comment or "Pending Finance Review — open **Policy Review** to approve or reject.")
+            dup_ids = claim.get("duplicate_of") or []
+            if dup_ids:
+                st.markdown("**Matching Duplicate Claim(s)**")
+                for dup_id in dup_ids:
+                    match = all_claims_by_id.get(dup_id)
+                    if match:
+                        st.info(
+                            f"**{match['claim_id']}** · {match['employee_name']} ({match['employee_id']}) · "
+                            f"{format_display_date(match['claim_date'])} · {match['merchant']} · "
+                            f"{format_inr(match['amount_inr'])} · Status: **{match.get('review_status', 'Pending')}**"
+                        )
 
-    st.markdown("</div>", unsafe_allow_html=True)
+        comment = claim.get("review_comment") or ""
+        st.markdown("**Reviewer Comment**")
+        if status == "Approved":
+            st.success(comment or "Approved by Finance Reviewer.")
+        elif status == "Rejected":
+            st.error(comment or "Rejected by Finance Reviewer.")
+        else:
+            st.caption(comment or "Pending Finance Review — open **Policy Review** to approve or reject.")
 
 
 def main() -> None:
@@ -553,70 +621,67 @@ def main() -> None:
     page_claims = filtered_claims[start_idx : start_idx + PAGE_SIZE]
 
     # Claims Table Card
-    st.markdown('<div class="ss-card">', unsafe_allow_html=True)
-
-    col_widths = [1.05, 1.55, 1.15, 1.15, 1.75, 0.95, 1.15, 1.65]
-    h_cols = st.columns(col_widths)
-    for idx, (col_key, col_label) in enumerate(SORTABLE_HEADERS):
-        with h_cols[idx]:
-            if st.button(f"{col_label} {_sort_arrow(col_key)}", key=f"sort_{col_key}", width="stretch"):
-                _toggle_sort(col_key)
+    with st.container(border=True):
+        col_widths = [1.05, 1.55, 1.15, 1.15, 1.75, 0.95, 1.15, 1.65]
+        h_cols = st.columns(col_widths)
+        for idx, (col_key, col_label) in enumerate(SORTABLE_HEADERS):
+            with h_cols[idx]:
+                if st.button(f"{col_label} {_sort_arrow(col_key)}", key=f"sort_{col_key}", width="stretch"):
+                    _toggle_sort(col_key)
+                    st.rerun()
+        with h_cols[4]:
+            st.markdown("<div class='ss-cell-sub' style='padding-top:8px; font-weight:600;'>Category / Merchant</div>", unsafe_allow_html=True)
+        with h_cols[5]:
+            if st.button(f"Amount {_sort_arrow('amount_inr')}", key="sort_amount_inr", width="stretch"):
+                _toggle_sort("amount_inr")
                 st.rerun()
-    with h_cols[4]:
-        st.markdown("<div class='ss-cell-sub' style='padding-top:8px; font-weight:600;'>Category / Merchant</div>", unsafe_allow_html=True)
-    with h_cols[5]:
-        if st.button(f"Amount {_sort_arrow('amount_inr')}", key="sort_amount_inr", width="stretch"):
-            _toggle_sort("amount_inr")
-            st.rerun()
-    with h_cols[6]:
-        st.markdown("<div class='ss-cell-sub' style='padding-top:8px; font-weight:600;'>Status</div>", unsafe_allow_html=True)
-    with h_cols[7]:
-        st.markdown("<div class='ss-cell-sub' style='padding-top:8px; font-weight:600;'>Flags</div>", unsafe_allow_html=True)
+        with h_cols[6]:
+            st.markdown("<div class='ss-cell-sub' style='padding-top:8px; font-weight:600;'>Status</div>", unsafe_allow_html=True)
+        with h_cols[7]:
+            st.markdown("<div class='ss-cell-sub' style='padding-top:8px; font-weight:600;'>Flags</div>", unsafe_allow_html=True)
 
-    for claim in page_claims:
-        st.markdown('<div class="ss-row-divider"></div>', unsafe_allow_html=True)
-        r_cols = st.columns(col_widths)
-        is_selected = st.session_state["ce_selected_claim_id"] == claim["claim_id"]
+        for claim in page_claims:
+            st.markdown('<div class="ss-row-divider"></div>', unsafe_allow_html=True)
+            r_cols = st.columns(col_widths)
+            is_selected = st.session_state["ce_selected_claim_id"] == claim["claim_id"]
 
-        with r_cols[0]:
-            btn_label = f"▸ {claim['claim_id']}" if is_selected else claim["claim_id"]
-            if st.button(btn_label, key=f"row_{claim['claim_id']}", width="stretch"):
-                st.session_state["ce_selected_claim_id"] = claim["claim_id"]
-                st.rerun()
-        with r_cols[1]:
-            st.markdown(
-                f"<div class='ss-cell-main'>{escape_html(claim['employee_name'])}</div>"
-                f"<div class='ss-cell-sub'>{escape_html(claim['employee_id'])}</div>",
-                unsafe_allow_html=True,
-            )
-        with r_cols[2]:
-            st.markdown(f"<div class='ss-cell-plain'>{escape_html(claim['department'])}</div>", unsafe_allow_html=True)
-        with r_cols[3]:
-            st.markdown(
-                f"<div class='ss-cell-plain'>{escape_html(format_display_date(claim['claim_date']))}</div>",
-                unsafe_allow_html=True,
-            )
-        with r_cols[4]:
-            cat_markup = (
-                f"<div class='ss-cell-main'>{escape_html(claim['category'])}</div>"
-                if claim.get("category")
-                else "<div class='ss-uncat'>Uncategorised</div>"
-            )
-            st.markdown(
-                f"{cat_markup}<div class='ss-cell-sub'>{escape_html(claim['merchant'])}</div>",
-                unsafe_allow_html=True,
-            )
-        with r_cols[5]:
-            st.markdown(
-                f"<div class='ss-cell-amount'>{escape_html(format_inr(claim['amount_inr']))}</div>",
-                unsafe_allow_html=True,
-            )
-        with r_cols[6]:
-            st.markdown(_status_pill_html(claim.get("review_status") or "Pending"), unsafe_allow_html=True)
-        with r_cols[7]:
-            st.markdown(_flags_pills_html(claim.get("flags") or []), unsafe_allow_html=True)
-
-    st.markdown("</div>", unsafe_allow_html=True)
+            with r_cols[0]:
+                btn_label = f"▸ {claim['claim_id']}" if is_selected else claim["claim_id"]
+                if st.button(btn_label, key=f"row_{claim['claim_id']}", width="stretch"):
+                    st.session_state["ce_selected_claim_id"] = claim["claim_id"]
+                    st.rerun()
+            with r_cols[1]:
+                st.markdown(
+                    f"<div class='ss-cell-main'>{escape_html(claim['employee_name'])}</div>"
+                    f"<div class='ss-cell-sub'>{escape_html(claim['employee_id'])}</div>",
+                    unsafe_allow_html=True,
+                )
+            with r_cols[2]:
+                st.markdown(f"<div class='ss-cell-plain'>{escape_html(claim['department'])}</div>", unsafe_allow_html=True)
+            with r_cols[3]:
+                st.markdown(
+                    f"<div class='ss-cell-plain'>{escape_html(format_display_date(claim['claim_date']))}</div>",
+                    unsafe_allow_html=True,
+                )
+            with r_cols[4]:
+                cat_markup = (
+                    f"<div class='ss-cell-main'>{escape_html(claim['category'])}</div>"
+                    if claim.get("category")
+                    else "<div class='ss-uncat'>Uncategorised</div>"
+                )
+                st.markdown(
+                    f"{cat_markup}<div class='ss-cell-sub'>{escape_html(claim['merchant'])}</div>",
+                    unsafe_allow_html=True,
+                )
+            with r_cols[5]:
+                st.markdown(
+                    f"<div class='ss-cell-amount'>{escape_html(format_inr(claim['amount_inr']))}</div>",
+                    unsafe_allow_html=True,
+                )
+            with r_cols[6]:
+                st.markdown(_status_pill_html(claim.get("review_status") or "Pending"), unsafe_allow_html=True)
+            with r_cols[7]:
+                st.markdown(_flags_pills_html(claim.get("flags") or []), unsafe_allow_html=True)
 
     # Pagination Footer
     p1, p2, p3 = st.columns([1, 2, 1])
