@@ -61,7 +61,7 @@ def _inject_spendsense_css() -> None:
             background-color: #FAF9F6;
         }
         .block-container {
-            padding-top: 1.5rem;
+            padding-top: 3rem;
             padding-bottom: 2.5rem;
             max-width: 1380px;
         }
@@ -74,6 +74,9 @@ def _inject_spendsense_css() -> None:
             border: 1px solid #CBD5E1 !important;
             border-radius: 8px !important;
             font-weight: 600 !important;
+            white-space: nowrap !important;
+            padding: 0.42rem 0.75rem !important;
+            min-height: 2.35rem !important;
             box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04) !important;
             transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
         }
@@ -518,19 +521,17 @@ def main() -> None:
 
     options = get_filter_options(all_claims)
 
-    # Top Title Row
-    hdr_l, hdr_r = st.columns([4, 1.3])
+    # Top Title Row (single-level columns so buttons never clip)
+    hdr_l, hdr_refresh, hdr_reset = st.columns([4.4, 1.05, 0.95], vertical_alignment="center")
     with hdr_l:
         st.markdown('<h1 class="ss-page-title">Claims Explorer</h1>', unsafe_allow_html=True)
-    with hdr_r:
-        r1, r2 = st.columns(2)
-        with r1:
-            if st.button("🔄 Refresh", width="stretch"):
-                _cached_load_claims.clear()
-                st.rerun()
-        with r2:
-            if st.button("Reset", on_click=_reset_filters, width="stretch"):
-                st.rerun()
+    with hdr_refresh:
+        if st.button("🔄 Refresh", width="stretch"):
+            _cached_load_claims.clear()
+            st.rerun()
+    with hdr_reset:
+        if st.button("Reset", on_click=_reset_filters, width="stretch"):
+            st.rerun()
 
     # Filter Bar matching Image 1
     c_search, c_cat, c_dept, c_stat, c_flag = st.columns([2.2, 1.3, 1.3, 1.2, 1.3])
