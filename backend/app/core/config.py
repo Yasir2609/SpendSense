@@ -30,6 +30,21 @@ def _parse_timeout_seconds() -> int:
         return 30
 
 
+def _resolve_provider_key(provider: str, primary_var: str) -> str:
+    """Read explicit key var or fall back to provider-specific key vars in .env."""
+    explicit = os.getenv(primary_var, "").strip()
+    if explicit:
+        return explicit
+    if provider == "groq":
+        return os.getenv("GROQ_API_KEY", "").strip()
+    if provider == "gemini":
+        return (
+            os.getenv("GEMINI_API_KEY", "").strip()
+            or os.getenv("GOOGLE_API_KEY", "").strip()
+        )
+    return ""
+
+
 class Settings:
     """Application settings sourced from environment variables."""
 
@@ -41,12 +56,15 @@ class Settings:
 
     # Primary LLM provider (initially Groq, switchable to Gemini via .env)
     LLM_PROVIDER: str = os.getenv("LLM_PROVIDER", "groq").strip().lower()
-    LLM_API_KEY: str = os.getenv("LLM_API_KEY", "").strip()
-    LLM_MODEL: str = os.getenv("LLM_MODEL", "llama-3.3-70b-versatile").strip()
+    LLM_API_KEY: str = _resolve_provider_key(LLM_PROVIDER, "LLM_API_KEY")
+    LLM_MODEL: str = (os.getenv("LLM_MODEL") or "qwen/qwen3.8-27b").strip()
 
     # Optional backup LLM provider (e.g., Gemini when primary is Groq)
     BACKUP_LLM_PROVIDER: str = os.getenv("BACKUP_LLM_PROVIDER", "gemini").strip().lower()
-    BACKUP_LLM_API_KEY: str = os.getenv("BACKUP_LLM_API_KEY", "").strip()
+    BACKUP_LLM_API_KEY: str = _resolve_provider_key(
+        BACKUP_LLM_PROVIDER,
+        "BACKUP_LLM_API_KEY",
+    )
     BACKUP_LLM_MODEL: str = os.getenv("BACKUP_LLM_MODEL", "gemini-2.5-flash").strip()
 
     LLM_TIMEOUT_SECONDS: int = _parse_timeout_seconds()

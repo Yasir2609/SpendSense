@@ -131,3 +131,22 @@ def replace_policy_rules(db: Session, policy_records: list[dict[str, Any]]) -> i
     except Exception:
         db.rollback()
         raise
+
+
+def update_claim_category(
+    db: Session,
+    claim_id: str,
+    category: str,
+) -> Claim | None:
+    """Persist the reviewer's accepted or edited category for a single claim."""
+    try:
+        claim = get_claim_by_id(db, claim_id)
+        if claim is None:
+            return None
+        claim.category = category
+        db.commit()
+        db.refresh(claim)
+        return claim
+    except Exception:
+        db.rollback()
+        raise

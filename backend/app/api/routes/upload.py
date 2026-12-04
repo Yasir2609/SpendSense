@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import BASE_DIR, settings
 from app.database.connection import get_db
-from app.services.data_service import import_csv_data
+from app.services.data_service import get_overview_summary, import_csv_data
 from app.utils.helpers import build_response
 
 router = APIRouter(prefix=settings.API_V1_PREFIX, tags=["Upload"])
@@ -137,5 +137,27 @@ def load_sample_dataset(db: Session = Depends(get_db)):
     return build_response(
         success=True,
         message="Sample dataset loaded successfully",
+        data=summary.model_dump(),
+    )
+
+
+@router.get("/upload/overview")
+def get_upload_overview(db: Session = Depends(get_db)):
+    """Return persisted overview counts, date range, and preview claims from SQLite."""
+    try:
+        summary = get_overview_summary(db)
+    except Exception:
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content=build_response(
+                success=False,
+                message="Failed to retrieve overview data from the database.",
+                data={},
+            ),
+        )
+
+    return build_response(
+        success=True,
+        message="Overview retrieved successfully",
         data=summary.model_dump(),
     )
