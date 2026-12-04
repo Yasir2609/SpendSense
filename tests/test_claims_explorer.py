@@ -1,15 +1,21 @@
-"""Unit tests for Screen 3: Claims Explorer query, filter, sort, and flag logic."""
+"""Unit tests for Screen 3: Claims Explorer query, filter, sort, flag, and DB integration logic."""
 
+import json
+import sqlite3
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 from backend.app.services.claim_query_service import (
     enrich_claims_with_flags,
     filter_claims,
     load_claims_from_csv,
+    load_claims_from_sqlite_or_csv,
     sort_claims,
 )
 from frontend.utils.claims_helper import (
+    _overlay_policy_reviews_from_api,
     apply_explorer_query,
     claims_to_csv_bytes,
     escape_html,
@@ -35,13 +41,12 @@ class TestClaimsExplorer(unittest.TestCase):
         high_value = [c for c in self.claims if c["amount_inr"] > 25000]
         self.assertEqual(len(high_value), 2)
         duplicates = [c for c in self.claims if c["is_duplicate"]]
-        # 4 duplicate pairs -> 8 claims involved in duplicate groups
         self.assertEqual(len(duplicates), 8)
 
     def test_search_by_employee_and_merchant(self) -> None:
         tanvi = filter_claims(self.claims, search="Tanvi Sharma")
         self.assertGreater(len(tanvi), 0)
-        self.assertTrue(all("Tanvi Sharma" == c["employee_name"] for c in tanvi))
+        self.assertTrue(all(c["employee_name"] == "Tanvi Sharma" for c in tanvi))
 
         leela = filter_claims(self.claims, search="The Leela")
         self.assertEqual({c["claim_id"] for c in leela}, {"CLM1151", "CLM1152"})
@@ -67,9 +72,7 @@ class TestClaimsExplorer(unittest.TestCase):
             )
         )
 
-    def test_multi_flag_claim(self) -> None:
-        # CLM1144 and CLM1153 are duplicates and Hotel ₹5,360 (under 6000);
-        # verify a synthetic claim can hold both category breach + high-value + duplicate flags.
+    def test_multi_flag_claim_and_teammate_codes(self) -> None:
         sample = [
             {
                 "claim_id": "C1",
@@ -103,6 +106,134 @@ class TestClaimsExplorer(unittest.TestCase):
             {"CATEGORY_LIMIT_EXCEEDED", "HIGH_VALUE_FINANCE_REVIEW", "DUPLICATE_CLAIM"},
         )
         self.assertEqual(enriched[0]["duplicate_of"], ["C2"])
+
+        # Member 4 Policy Review uses 'DUPLICATE' / 'FINANCE_REVIEW' codes
+        m4_claim = [
+            {
+                "claim_id": "C3",
+                "employee_id": "E100",
+                "employee_name": "A",
+                "department": "HR",
+                "claim_date": "2026-10-10",
+                "category": "Meals",
+                "merchant": "Swiggy",
+                "description": "Lunch",
+                "amount_inr": 500,
+                "payment_mode": "UPI",
+                "flags": [{"code": "DUPLICATE", "reason": "Dup", "severity": "high"}],
+                "is_duplicate": True,
+            }
+        ]
+        self.assertEqual(len(filter_claims(m4_claim, flag_filter="Duplicates Only")), 1)
+        self.assertEqual(len(filter_claims(m4_claim, flag_filter="Policy Limit Breaches Only")), 0)
+
+        # 2-night hotel stay at ₹10,000 (₹5,000/night) should NOT exceed ₹6,000/night limit
+        two_night_hotel = enrich_claims_with_flags(
+            [
+                {
+                    "claim_id": "H2",
+                    "employee_id": "E107",
+                    "employee_name": "Arjun Patil",
+                    "department": "Engineering",
+                    "claim_date": "2026-10-01",
+                    "category": "Hotel",
+                    "merchant": "Taj Hotels",
+                    "description": "Hotel stay Mumbai - 2 nights",
+                    "amount_inr": 10000,
+                    "payment_mode": "UPI",
+                }
+            ]
+        )
+        self.assertFalse(two_night_hotel[0]["is_flagged"])
+
+    def test_overlay_policy_flags_api_response(self) -> None:
+        mock_resp = Mock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {
+            "success": True,
+            "data": [
+                {
+                    "claim": {"claim_id": "CLM1151"},
+                    "flags": [
+                        {
+                            "rule_code": "FINANCE_REVIEW",
+                            "category": "Any",
+                            "reason": "Exceeds ₹25,000",
+                            "severity": "high",
+                        }
+                    ],
+                    "review": {
+                        "claim_id": "CLM1151",
+                        "status": "Approved",
+                        "comment": "VP approved",
+                    },
+                }
+            ],
+        }
+        with patch("frontend.utils.claims_helper.requests.get", return_value=mock_resp) as mock_get:
+            updated, synced = _overlay_policy_reviews_from_api(self.claims, "http://127.0.0.1:8000")
+            mock_get.assert_called_once_with("http://127.0.0.1:8000/api/v1/policy/flags", timeout=1.5)
+        self.assertTrue(synced)
+        target = next(c for c in updated if c["claim_id"] == "CLM1151")
+        self.assertEqual(target["review_status"], "Approved")
+        self.assertEqual(target["review_comment"], "VP approved")
+        self.assertEqual(target["flags"][0]["rule_code"], "FINANCE_REVIEW")
+
+    def test_sqlite_integration_with_yasir_and_adithya_tables(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            db_path = Path(tmp_dir) / "spendsense.db"
+            conn = sqlite3.connect(str(db_path))
+            conn.execute(
+                """
+                CREATE TABLE claims (
+                    claim_id TEXT PRIMARY KEY,
+                    employee_id TEXT,
+                    employee_name TEXT,
+                    department TEXT,
+                    claim_date TEXT,
+                    category TEXT,
+                    merchant TEXT,
+                    description TEXT,
+                    amount_inr INTEGER,
+                    payment_mode TEXT,
+                    ai_suggested_category TEXT,
+                    is_duplicate INTEGER,
+                    duplicate_of TEXT,
+                    policy_flags TEXT,
+                    review_status TEXT,
+                    reviewer_comment TEXT
+                )
+                """
+            )
+            conn.execute(
+                """
+                INSERT INTO claims VALUES (
+                    'CLM9001', 'E101', 'Aarav Sharma', 'Sales', '2026-10-15',
+                    'Meals', 'Zomato', 'Working lunch', 1800, 'UPI',
+                    'Meals', 0, NULL, ?, 'Pending', ''
+                )
+                """,
+                (json.dumps([]),),
+            )
+            conn.execute(
+                "CREATE TABLE policy_reviews (claim_id TEXT PRIMARY KEY, status TEXT, comment TEXT, updated_at TEXT)"
+            )
+            conn.execute(
+                "INSERT INTO policy_reviews VALUES ('CLM9001', 'Approved', 'Pre-approved client lunch', '2026-12-04T12:00:00Z')"
+            )
+            conn.commit()
+            conn.close()
+
+            loaded, source = load_claims_from_sqlite_or_csv(db_path, CLAIMS_CSV, POLICY_CSV)
+            self.assertIn("spendsense.db", source)
+            self.assertEqual(len(loaded), 1)
+            row = loaded[0]
+            self.assertEqual(row["claim_id"], "CLM9001")
+            self.assertTrue(row["ai_categorised"])
+            self.assertEqual(row["suggested_category"], "Meals")
+            self.assertEqual(row["review_status"], "Approved")
+            self.assertEqual(row["review_comment"], "Pre-approved client lunch")
+            self.assertTrue(row["is_flagged"])
 
     def test_format_inr_and_csv_export(self) -> None:
         self.assertEqual(format_inr(540), "₹540")

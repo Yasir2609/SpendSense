@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import csv
+import json
+import os
+import re
+import sqlite3
 from collections import defaultdict
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -14,35 +18,111 @@ DEFAULT_POLICY_LIMITS: Dict[str, int] = {
     "Hotel": 6000,
 }
 HIGH_VALUE_THRESHOLD_INR = 25000
+DUPLICATE_CODES = {"DUPLICATE_CLAIM", "DUPLICATE"}
+
+
+def _parse_policy_limit_rows(rows: Iterable[Dict[str, Any]]) -> Tuple[Dict[str, int], int]:
+    """Extract category limits and high-value threshold from policy rule dicts."""
+    limits = dict(DEFAULT_POLICY_LIMITS)
+    high_value_limit = HIGH_VALUE_THRESHOLD_INR
+
+    for row in rows:
+        category = str(row.get("category") or "").strip()
+        rule = str(row.get("rule") or "").strip().lower()
+        raw_limit = row.get("limit_inr")
+        if raw_limit is None or str(raw_limit).strip() == "":
+            continue
+        try:
+            limit_val = int(float(str(raw_limit).strip()))
+        except ValueError:
+            continue
+
+        if category == "Any" and "above" in rule:
+            high_value_limit = limit_val
+        elif category and category != "Any":
+            limits[category] = limit_val
+
+    return limits, high_value_limit
 
 
 def load_policy_limits(policy_csv_path: Path) -> Tuple[Dict[str, int], int]:
     """Load category limits and high-value threshold from expense_policy.csv."""
-    limits = dict(DEFAULT_POLICY_LIMITS)
-    high_value_limit = HIGH_VALUE_THRESHOLD_INR
-
     if not policy_csv_path.exists():
-        return limits, high_value_limit
+        return dict(DEFAULT_POLICY_LIMITS), HIGH_VALUE_THRESHOLD_INR
 
     with policy_csv_path.open("r", encoding="utf-8", newline="") as handle:
-        reader = csv.DictReader(handle)
-        for row in reader:
-            category = (row.get("category") or "").strip()
-            rule = (row.get("rule") or "").strip().lower()
-            raw_limit = (row.get("limit_inr") or "").strip()
-            if not raw_limit:
-                continue
-            try:
-                limit_val = int(float(raw_limit))
-            except ValueError:
-                continue
+        return _parse_policy_limit_rows(csv.DictReader(handle))
 
-            if category == "Any" and "above" in rule:
-                high_value_limit = limit_val
-            elif category and category != "Any":
-                limits[category] = limit_val
 
-    return limits, high_value_limit
+def _normalize_flag(flag: Dict[str, Any]) -> Dict[str, Any]:
+    """Normalize flag dicts across Claims Explorer ('code') and Policy Review ('rule_code')."""
+    code = str(flag.get("code") or flag.get("rule_code") or "FLAG").strip()
+    related = flag.get("related_claim_ids") or []
+    return {
+        "code": code,
+        "rule_code": str(flag.get("rule_code") or code),
+        "reason": str(flag.get("reason") or "").strip(),
+        "severity": str(flag.get("severity") or "medium").strip().lower(),
+        "related_claim_ids": list(related) if isinstance(related, list) else [],
+    }
+
+
+def normalize_claim_record(raw: Dict[str, Any]) -> Dict[str, Any]:
+    """Normalize a claim dict across CSV, Yasir's SQLite schema, and API payloads."""
+    raw_flags = raw.get("flags") if raw.get("flags") is not None else raw.get("policy_flags")
+    if isinstance(raw_flags, str):
+        try:
+            raw_flags = json.loads(raw_flags)
+        except ValueError:
+            raw_flags = []
+    flags = (
+        [_normalize_flag(f) for f in raw_flags if isinstance(f, dict)]
+        if isinstance(raw_flags, list)
+        else []
+    )
+
+    raw_dup = raw.get("duplicate_of")
+    if isinstance(raw_dup, list):
+        duplicate_of = [str(x).strip() for x in raw_dup if str(x).strip()]
+    elif isinstance(raw_dup, str) and raw_dup.strip():
+        try:
+            parsed = json.loads(raw_dup)
+            if isinstance(parsed, list):
+                duplicate_of = [str(x).strip() for x in parsed if str(x).strip()]
+            else:
+                duplicate_of = [x.strip() for x in raw_dup.split(",") if x.strip()]
+        except ValueError:
+            duplicate_of = [x.strip() for x in raw_dup.split(",") if x.strip()]
+    else:
+        duplicate_of = []
+
+    category = str(raw.get("category") or "").strip()
+    suggested = raw.get("suggested_category") or raw.get("ai_suggested_category")
+    suggested_str = str(suggested).strip() if suggested else None
+    comment = raw.get("review_comment")
+    if comment is None:
+        comment = raw.get("reviewer_comment") or ""
+
+    return {
+        "claim_id": str(raw.get("claim_id") or "").strip(),
+        "employee_id": str(raw.get("employee_id") or "").strip(),
+        "employee_name": str(raw.get("employee_name") or "").strip(),
+        "department": str(raw.get("department") or "").strip(),
+        "claim_date": str(raw.get("claim_date") or "").strip(),
+        "category": category,
+        "suggested_category": suggested_str,
+        "ai_categorised": bool(raw.get("ai_categorised", bool(suggested_str and category))),
+        "merchant": str(raw.get("merchant") or "").strip(),
+        "description": str(raw.get("description") or "").strip(),
+        "amount_inr": int(float(raw.get("amount_inr") or 0)),
+        "payment_mode": str(raw.get("payment_mode") or "").strip(),
+        "flags": flags,
+        "is_flagged": bool(raw.get("is_flagged", bool(flags))),
+        "is_duplicate": bool(raw.get("is_duplicate", False)),
+        "duplicate_of": duplicate_of,
+        "review_status": str(raw.get("review_status") or "Pending").strip() or "Pending",
+        "review_comment": str(comment).strip(),
+    }
 
 
 def load_claims_from_csv(
@@ -55,32 +135,8 @@ def load_claims_from_csv(
 
     rows: List[Dict[str, Any]] = []
     with claims_csv_path.open("r", encoding="utf-8", newline="") as handle:
-        reader = csv.DictReader(handle)
-        for raw in reader:
-            amount_raw = (raw.get("amount_inr") or "0").strip()
-            try:
-                amount_inr = int(float(amount_raw))
-            except ValueError:
-                amount_inr = 0
-
-            rows.append(
-                {
-                    "claim_id": (raw.get("claim_id") or "").strip(),
-                    "employee_id": (raw.get("employee_id") or "").strip(),
-                    "employee_name": (raw.get("employee_name") or "").strip(),
-                    "department": (raw.get("department") or "").strip(),
-                    "claim_date": (raw.get("claim_date") or "").strip(),
-                    "category": (raw.get("category") or "").strip(),
-                    "suggested_category": None,
-                    "ai_categorised": False,
-                    "merchant": (raw.get("merchant") or "").strip(),
-                    "description": (raw.get("description") or "").strip(),
-                    "amount_inr": amount_inr,
-                    "payment_mode": (raw.get("payment_mode") or "").strip(),
-                    "review_status": "Pending",
-                    "review_comment": "",
-                }
-            )
+        for raw in csv.DictReader(handle):
+            rows.append(normalize_claim_record(raw))
 
     limits, high_value_limit = (
         load_policy_limits(policy_csv_path)
@@ -88,6 +144,117 @@ def load_claims_from_csv(
         else (dict(DEFAULT_POLICY_LIMITS), HIGH_VALUE_THRESHOLD_INR)
     )
     return enrich_claims_with_flags(rows, limits=limits, high_value_limit=high_value_limit)
+
+
+def resolve_sqlite_path(repo_root: Path, database_url: Optional[str] = None) -> Path:
+    """Resolve DATABASE_URL (e.g. sqlite:///./spendsense.db) to a local Path."""
+    raw_url = (database_url or os.getenv("DATABASE_URL") or "sqlite:///./spendsense.db").strip()
+    if raw_url.startswith("sqlite:///"):
+        raw_path = raw_url[len("sqlite:///") :]
+        db_path = Path(raw_path)
+        if not db_path.is_absolute():
+            return (repo_root / db_path).resolve()
+        return db_path
+    return (repo_root / "spendsense.db").resolve()
+
+
+def overlay_policy_reviews(claims: List[Dict[str, Any]], db_path: Path) -> List[Dict[str, Any]]:
+    """Overlay Member 4's policy_reviews decisions and comments from SQLite onto claims."""
+    if not db_path.exists():
+        return claims
+
+    try:
+        conn = sqlite3.connect(str(db_path))
+        conn.row_factory = sqlite3.Row
+        exists = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='policy_reviews'"
+        ).fetchone()
+        if exists is None:
+            conn.close()
+            return claims
+        rows = conn.execute("SELECT claim_id, status, comment FROM policy_reviews").fetchall()
+        conn.close()
+    except sqlite3.Error:
+        return claims
+
+    reviews_by_id = {
+        str(row["claim_id"]).strip(): {
+            "status": str(row["status"] or "Pending").strip() or "Pending",
+            "comment": str(row["comment"] or "").strip(),
+        }
+        for row in rows
+    }
+    if not reviews_by_id:
+        return claims
+
+    updated: List[Dict[str, Any]] = []
+    for claim in claims:
+        item = dict(claim)
+        review = reviews_by_id.get(item["claim_id"])
+        if review is not None:
+            item["review_status"] = review["status"]
+            item["review_comment"] = review["comment"]
+        updated.append(item)
+    return updated
+
+
+def load_claims_from_sqlite_or_csv(
+    db_path: Path,
+    claims_csv_path: Path,
+    policy_csv_path: Optional[Path] = None,
+) -> Tuple[List[Dict[str, Any]], str]:
+    """Load claims from Yasir's SQLite tables when populated, otherwise CSV, and overlay Member 4 reviews."""
+    limits, high_value_limit = (
+        load_policy_limits(policy_csv_path)
+        if policy_csv_path is not None
+        else (dict(DEFAULT_POLICY_LIMITS), HIGH_VALUE_THRESHOLD_INR)
+    )
+
+    claims: Optional[List[Dict[str, Any]]] = None
+    source_label = f"CSV Data Pack ({claims_csv_path.name})"
+
+    if db_path.exists():
+        try:
+            conn = sqlite3.connect(str(db_path))
+            conn.row_factory = sqlite3.Row
+
+            policy_exists = conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='policy_rules'"
+            ).fetchone()
+            if policy_exists is not None:
+                rule_rows = conn.execute("SELECT category, rule, limit_inr FROM policy_rules").fetchall()
+                if rule_rows:
+                    limits, high_value_limit = _parse_policy_limit_rows([dict(r) for r in rule_rows])
+
+            claims_exists = conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='claims'"
+            ).fetchone()
+            if claims_exists is not None:
+                db_rows = conn.execute("SELECT * FROM claims").fetchall()
+                if db_rows:
+                    normalized = [normalize_claim_record(dict(r)) for r in db_rows]
+                    claims = enrich_claims_with_flags(
+                        normalized, limits=limits, high_value_limit=high_value_limit
+                    )
+                    source_label = f"Local SQLite ({db_path.name})"
+            conn.close()
+        except sqlite3.Error:
+            claims = None
+
+    if claims is None:
+        claims = load_claims_from_csv(claims_csv_path, policy_csv_path)
+
+    claims = overlay_policy_reviews(claims, db_path)
+    return claims, source_label
+
+
+def _extract_nights(description: str) -> int:
+    """Parse number of hotel nights from description (matches Member 4 policy_service)."""
+    match = re.search(r"(\d+)\s*night", str(description or ""), flags=re.IGNORECASE)
+    if not match:
+        return 1
+    nights = int(match.group(1))
+    return nights if nights >= 1 else 1
 
 
 def enrich_claims_with_flags(
@@ -117,7 +284,23 @@ def enrich_claims_with_flags(
         amount = int(claim.get("amount_inr") or 0)
         claim_id = str(claim.get("claim_id") or "").strip()
 
-        if category in active_limits and amount > active_limits[category]:
+        if category == "Hotel" and category in active_limits:
+            limit_val = active_limits[category]
+            nights = _extract_nights(str(claim.get("description") or ""))
+            per_night = amount / nights
+            if per_night > limit_val:
+                flags.append(
+                    {
+                        "code": "CATEGORY_LIMIT_EXCEEDED",
+                        "reason": (
+                            f"Hotel stay ₹{amount:,} across {nights} night(s) "
+                            f"(₹{per_night:,.0f}/night) exceeds policy limit of ₹{limit_val:,}/night"
+                        ),
+                        "severity": "medium",
+                        "related_claim_ids": [],
+                    }
+                )
+        elif category in active_limits and amount > active_limits[category]:
             limit_val = active_limits[category]
             flags.append(
                 {
@@ -160,21 +343,21 @@ def enrich_claims_with_flags(
                 }
             )
 
-        # Preserve any pre-computed flags if upstream policy_service attached extra ones without duplicating codes
         existing_flags = claim.get("flags")
         if isinstance(existing_flags, list) and existing_flags:
             seen = {(f.get("code"), f.get("reason")) for f in flags}
             for ef in existing_flags:
                 if isinstance(ef, dict):
-                    pair = (ef.get("code"), ef.get("reason"))
+                    norm_ef = _normalize_flag(ef)
+                    pair = (norm_ef.get("code"), norm_ef.get("reason"))
                     if pair not in seen:
-                        flags.append(ef)
+                        flags.append(norm_ef)
                         seen.add(pair)
 
         claim["flags"] = flags
         claim["is_flagged"] = len(flags) > 0
         claim["is_duplicate"] = is_duplicate or any(
-            f.get("code") == "DUPLICATE_CLAIM" for f in flags
+            (f.get("code") or f.get("rule_code")) in DUPLICATE_CODES for f in flags
         )
         claim["duplicate_of"] = matching_ids or list(claim.get("duplicate_of") or [])
         claim["review_status"] = claim.get("review_status") or "Pending"
@@ -239,7 +422,7 @@ def filter_claims(
         flags = claim.get("flags") or []
         is_flagged = len(flags) > 0
         is_dup = bool(claim.get("is_duplicate"))
-        has_policy_breach = any(f.get("code") != "DUPLICATE_CLAIM" for f in flags)
+        has_policy_breach = any((f.get("code") or f.get("rule_code")) not in DUPLICATE_CODES for f in flags)
 
         if flag_filter == "Flagged Only" and not is_flagged:
             continue
