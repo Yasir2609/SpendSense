@@ -93,10 +93,10 @@ def _overlay_policy_reviews_from_api(
     claims: List[Dict[str, Any]],
     api_base_url: str,
 ) -> Tuple[List[Dict[str, Any]], bool]:
-    """Overlay Member 4's /api/v1/policy/flagged review status & comments when backend is running."""
+    """Overlay Member 4's GET /api/v1/policy/flags decisions, comments, and flags."""
     base = api_base_url.rstrip("/")
     try:
-        resp = requests.get(f"{base}/api/v1/policy/flagged", params={"status": "All"}, timeout=1.5)
+        resp = requests.get(f"{base}/api/v1/policy/flags", timeout=1.5)
         if resp.status_code != 200:
             return claims, False
         payload = resp.json()
@@ -106,19 +106,49 @@ def _overlay_policy_reviews_from_api(
     except (requests.RequestException, ValueError, TypeError):
         return claims, False
 
-    by_id = {str(item.get("claim_id") or "").strip(): item for item in items if isinstance(item, dict)}
+    by_id: Dict[str, Dict[str, Any]] = {}
+    for entry in items:
+        if not isinstance(entry, dict):
+            continue
+        claim_obj = entry.get("claim") if isinstance(entry.get("claim"), dict) else entry
+        cid = str(claim_obj.get("claim_id") or "").strip()
+        if cid:
+            by_id[cid] = entry
+
     if not by_id:
         return claims, False
 
     updated: List[Dict[str, Any]] = []
     for claim in claims:
         item = dict(claim)
-        policy_item = by_id.get(item["claim_id"])
-        if policy_item is not None:
-            if policy_item.get("review_status"):
-                item["review_status"] = str(policy_item["review_status"]).strip()
-            if policy_item.get("review_comment") is not None:
-                item["review_comment"] = str(policy_item["review_comment"]).strip()
+        entry = by_id.get(item["claim_id"])
+        if entry is not None:
+            review = entry.get("review") if isinstance(entry.get("review"), dict) else entry
+            status_val = review.get("status") or review.get("review_status")
+            comment_val = review.get("comment") if "comment" in review else review.get("review_comment")
+            if status_val:
+                item["review_status"] = str(status_val).strip()
+            if comment_val is not None:
+                item["review_comment"] = str(comment_val).strip()
+
+            api_flags = entry.get("flags")
+            if isinstance(api_flags, list) and api_flags:
+                normalized_flags = [
+                    {
+                        "code": str(f.get("code") or f.get("rule_code") or "FLAG").strip(),
+                        "rule_code": str(f.get("rule_code") or f.get("code") or "FLAG").strip(),
+                        "reason": str(f.get("reason") or "").strip(),
+                        "severity": str(f.get("severity") or "medium").strip().lower(),
+                        "related_claim_ids": list(f.get("related_claim_ids") or []),
+                    }
+                    for f in api_flags
+                    if isinstance(f, dict)
+                ]
+                item["flags"] = normalized_flags
+                item["is_flagged"] = len(normalized_flags) > 0
+                item["is_duplicate"] = any(
+                    f["code"] in ("DUPLICATE", "DUPLICATE_CLAIM") for f in normalized_flags
+                )
         updated.append(item)
     return updated, True
 

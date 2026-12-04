@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import json
 import os
+import re
 import sqlite3
 from collections import defaultdict
 from pathlib import Path
@@ -53,6 +54,19 @@ def load_policy_limits(policy_csv_path: Path) -> Tuple[Dict[str, int], int]:
         return _parse_policy_limit_rows(csv.DictReader(handle))
 
 
+def _normalize_flag(flag: Dict[str, Any]) -> Dict[str, Any]:
+    """Normalize flag dicts across Claims Explorer ('code') and Policy Review ('rule_code')."""
+    code = str(flag.get("code") or flag.get("rule_code") or "FLAG").strip()
+    related = flag.get("related_claim_ids") or []
+    return {
+        "code": code,
+        "rule_code": str(flag.get("rule_code") or code),
+        "reason": str(flag.get("reason") or "").strip(),
+        "severity": str(flag.get("severity") or "medium").strip().lower(),
+        "related_claim_ids": list(related) if isinstance(related, list) else [],
+    }
+
+
 def normalize_claim_record(raw: Dict[str, Any]) -> Dict[str, Any]:
     """Normalize a claim dict across CSV, Yasir's SQLite schema, and API payloads."""
     raw_flags = raw.get("flags") if raw.get("flags") is not None else raw.get("policy_flags")
@@ -61,7 +75,11 @@ def normalize_claim_record(raw: Dict[str, Any]) -> Dict[str, Any]:
             raw_flags = json.loads(raw_flags)
         except ValueError:
             raw_flags = []
-    flags = raw_flags if isinstance(raw_flags, list) else []
+    flags = (
+        [_normalize_flag(f) for f in raw_flags if isinstance(f, dict)]
+        if isinstance(raw_flags, list)
+        else []
+    )
 
     raw_dup = raw.get("duplicate_of")
     if isinstance(raw_dup, list):
@@ -230,6 +248,15 @@ def load_claims_from_sqlite_or_csv(
     return claims, source_label
 
 
+def _extract_nights(description: str) -> int:
+    """Parse number of hotel nights from description (matches Member 4 policy_service)."""
+    match = re.search(r"(\d+)\s*night", str(description or ""), flags=re.IGNORECASE)
+    if not match:
+        return 1
+    nights = int(match.group(1))
+    return nights if nights >= 1 else 1
+
+
 def enrich_claims_with_flags(
     claims: Iterable[Dict[str, Any]],
     limits: Optional[Dict[str, int]] = None,
@@ -257,7 +284,23 @@ def enrich_claims_with_flags(
         amount = int(claim.get("amount_inr") or 0)
         claim_id = str(claim.get("claim_id") or "").strip()
 
-        if category in active_limits and amount > active_limits[category]:
+        if category == "Hotel" and category in active_limits:
+            limit_val = active_limits[category]
+            nights = _extract_nights(str(claim.get("description") or ""))
+            per_night = amount / nights
+            if per_night > limit_val:
+                flags.append(
+                    {
+                        "code": "CATEGORY_LIMIT_EXCEEDED",
+                        "reason": (
+                            f"Hotel stay ₹{amount:,} across {nights} night(s) "
+                            f"(₹{per_night:,.0f}/night) exceeds policy limit of ₹{limit_val:,}/night"
+                        ),
+                        "severity": "medium",
+                        "related_claim_ids": [],
+                    }
+                )
+        elif category in active_limits and amount > active_limits[category]:
             limit_val = active_limits[category]
             flags.append(
                 {
@@ -305,15 +348,16 @@ def enrich_claims_with_flags(
             seen = {(f.get("code"), f.get("reason")) for f in flags}
             for ef in existing_flags:
                 if isinstance(ef, dict):
-                    pair = (ef.get("code"), ef.get("reason"))
+                    norm_ef = _normalize_flag(ef)
+                    pair = (norm_ef.get("code"), norm_ef.get("reason"))
                     if pair not in seen:
-                        flags.append(ef)
+                        flags.append(norm_ef)
                         seen.add(pair)
 
         claim["flags"] = flags
         claim["is_flagged"] = len(flags) > 0
         claim["is_duplicate"] = is_duplicate or any(
-            f.get("code") in DUPLICATE_CODES for f in flags
+            (f.get("code") or f.get("rule_code")) in DUPLICATE_CODES for f in flags
         )
         claim["duplicate_of"] = matching_ids or list(claim.get("duplicate_of") or [])
         claim["review_status"] = claim.get("review_status") or "Pending"
@@ -378,7 +422,7 @@ def filter_claims(
         flags = claim.get("flags") or []
         is_flagged = len(flags) > 0
         is_dup = bool(claim.get("is_duplicate"))
-        has_policy_breach = any(f.get("code") not in DUPLICATE_CODES for f in flags)
+        has_policy_breach = any((f.get("code") or f.get("rule_code")) not in DUPLICATE_CODES for f in flags)
 
         if flag_filter == "Flagged Only" and not is_flagged:
             continue

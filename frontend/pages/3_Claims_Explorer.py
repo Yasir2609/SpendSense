@@ -363,8 +363,8 @@ def _sort_arrow(col_key: str) -> str:
     return "↓" if st.session_state["ce_sort_desc"] else "↑"
 
 
-@st.cache_data(ttl=15, show_spinner=False)
-def _cached_load_claims() -> tuple[List[Dict[str, Any]], str]:
+def _load_live_claims() -> tuple[List[Dict[str, Any]], str]:
+    """Load fresh claims on every render so Policy Review & AI category changes appear immediately."""
     return load_claims_data()
 
 
@@ -383,7 +383,7 @@ def _flags_pills_html(flags: List[Dict[str, Any]]) -> str:
         return ""
     pills: List[str] = []
     for flag in flags:
-        code = str(flag.get("code", "")).upper()
+        code = str(flag.get("code") or flag.get("rule_code") or "").upper()
         if code in ("DUPLICATE_CLAIM", "DUPLICATE"):
             pills.append('<span class="ss-pill ss-flag-duplicate">⧉ Duplicate</span>')
         elif code in ("HIGH_VALUE_FINANCE_REVIEW", "FINANCE_REVIEW"):
@@ -478,7 +478,7 @@ def _render_claim_detail_card(
             for flag in flags:
                 severity = str(flag.get("severity", "medium")).lower()
                 box_cls = "ss-flag-box-high" if severity == "high" else "ss-flag-box-medium"
-                code = flag.get("code", "FLAG")
+                code = flag.get("code") or flag.get("rule_code") or "FLAG"
                 reason = flag.get("reason", "")
                 st.markdown(
                     f'<div class="ss-flag-box {box_cls}"><strong>{escape_html(code)}</strong> — {escape_html(reason)}</div>',
@@ -511,7 +511,7 @@ def main() -> None:
     _init_session_state()
     _inject_spendsense_css()
 
-    all_claims, data_source = _cached_load_claims()
+    all_claims, data_source = _load_live_claims()
     if not all_claims:
         st.error("No expense claims found. Upload `expense_claims.csv` on the Upload & Overview page.")
         return
@@ -530,7 +530,6 @@ def main() -> None:
         st.markdown('<h1 class="ss-page-title">Claims Explorer</h1>', unsafe_allow_html=True)
     with hdr_refresh:
         if st.button("🔄 Refresh", width="stretch"):
-            _cached_load_claims.clear()
             st.rerun()
     with hdr_reset:
         if st.button("Reset", on_click=_reset_filters, width="stretch"):

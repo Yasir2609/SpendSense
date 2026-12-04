@@ -5,6 +5,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 from backend.app.services.claim_query_service import (
     enrich_claims_with_flags,
@@ -14,6 +15,7 @@ from backend.app.services.claim_query_service import (
     sort_claims,
 )
 from frontend.utils.claims_helper import (
+    _overlay_policy_reviews_from_api,
     apply_explorer_query,
     claims_to_csv_bytes,
     escape_html,
@@ -124,6 +126,58 @@ class TestClaimsExplorer(unittest.TestCase):
         ]
         self.assertEqual(len(filter_claims(m4_claim, flag_filter="Duplicates Only")), 1)
         self.assertEqual(len(filter_claims(m4_claim, flag_filter="Policy Limit Breaches Only")), 0)
+
+        # 2-night hotel stay at ₹10,000 (₹5,000/night) should NOT exceed ₹6,000/night limit
+        two_night_hotel = enrich_claims_with_flags(
+            [
+                {
+                    "claim_id": "H2",
+                    "employee_id": "E107",
+                    "employee_name": "Arjun Patil",
+                    "department": "Engineering",
+                    "claim_date": "2026-10-01",
+                    "category": "Hotel",
+                    "merchant": "Taj Hotels",
+                    "description": "Hotel stay Mumbai - 2 nights",
+                    "amount_inr": 10000,
+                    "payment_mode": "UPI",
+                }
+            ]
+        )
+        self.assertFalse(two_night_hotel[0]["is_flagged"])
+
+    def test_overlay_policy_flags_api_response(self) -> None:
+        mock_resp = Mock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {
+            "success": True,
+            "data": [
+                {
+                    "claim": {"claim_id": "CLM1151"},
+                    "flags": [
+                        {
+                            "rule_code": "FINANCE_REVIEW",
+                            "category": "Any",
+                            "reason": "Exceeds ₹25,000",
+                            "severity": "high",
+                        }
+                    ],
+                    "review": {
+                        "claim_id": "CLM1151",
+                        "status": "Approved",
+                        "comment": "VP approved",
+                    },
+                }
+            ],
+        }
+        with patch("frontend.utils.claims_helper.requests.get", return_value=mock_resp) as mock_get:
+            updated, synced = _overlay_policy_reviews_from_api(self.claims, "http://127.0.0.1:8000")
+            mock_get.assert_called_once_with("http://127.0.0.1:8000/api/v1/policy/flags", timeout=1.5)
+        self.assertTrue(synced)
+        target = next(c for c in updated if c["claim_id"] == "CLM1151")
+        self.assertEqual(target["review_status"], "Approved")
+        self.assertEqual(target["review_comment"], "VP approved")
+        self.assertEqual(target["flags"][0]["rule_code"], "FINANCE_REVIEW")
 
     def test_sqlite_integration_with_yasir_and_adithya_tables(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
