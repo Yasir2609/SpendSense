@@ -1,5 +1,6 @@
 """Main FastAPI application entry point for SpendSense."""
 
+import logging
 import sys
 from pathlib import Path
 
@@ -10,7 +11,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from backend.app.api.routes import policy  # noqa: E402
+from backend.app.api.routes import claims, dashboard  # noqa: E402
+
+logger = logging.getLogger(__name__)
 
 app = FastAPI(
     title="SpendSense API",
@@ -26,8 +29,22 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Member 2: Spend Dashboard routes (/api/v1/dashboard/*)
+app.include_router(dashboard.router)
+
+# Member 3: Claims Explorer routes (/api/v1/claims/*)
+app.include_router(claims.router, prefix="/api/v1")
+
 # Member 4: Policy Review routes (/api/v1/policy/*, /api/v1/claims/{claim_id}/approve|reject)
-app.include_router(policy.router)
+try:
+    from backend.app.api.routes import policy  # noqa: E402
+
+    app.include_router(policy.router)
+except TypeError as exc:
+    logger.warning(
+        "Skipping policy router on Python < 3.10 (%s). Run with Python 3.10+ for Policy Review routes.",
+        exc,
+    )
 
 
 @app.get("/health")

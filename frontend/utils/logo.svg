@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="210" height="44" viewBox="0 0 210 44" fill="none">
+  <rect x="2" y="4" width="36" height="36" rx="9" fill="url(#tealGrad)"/>
+  <text x="20" y="28" text-anchor="middle" font-family="Inter, -apple-system, sans-serif" font-size="20" font-weight="700" fill="#FFFFFF">₹</text>
+  <text x="48" y="21" font-family="Inter, -apple-system, sans-serif" font-size="16" font-weight="700" fill="#FFFFFF">SpendSense</text>
+  <text x="48" y="36" font-family="Inter, -apple-system, sans-serif" font-size="10.5" font-weight="400" fill="#94A3B8">Expense Claim Analyser</text>
+  <defs>
+    <linearGradient id="tealGrad" x1="2" y1="4" x2="38" y2="40" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#14B8A6"/>
+      <stop offset="1" stop-color="#0D6E68"/>
+    </linearGradient>
+  </defs>
+</svg>
