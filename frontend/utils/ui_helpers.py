@@ -2,6 +2,7 @@
 
 from datetime import datetime
 import html
+import textwrap
 import streamlit as st
 
 _MONTH_ABBR: dict[int, str] = {
@@ -110,6 +111,8 @@ def inject_global_styles() -> None:
             background-color: #173F3B;
             font-weight: 600;
         }
+        /* Streamlit's auto-generated multipage list can reappear on hosted builds. */
+        [data-testid="stSidebarNav"] { display: none !important; }
 
         /* Brand block */
         .ss-brand {
@@ -222,6 +225,7 @@ def inject_global_styles() -> None:
             font-size: 0.85rem;
             flex-shrink: 0;
         }
+        .ss-kpi-icon:empty { display: none; }
         .ss-kpi-value {
             font-size: 1.55rem;
             font-weight: 700;
@@ -243,20 +247,60 @@ def inject_global_styles() -> None:
         }
 
         /* File uploader card polish */
+        [data-testid="stFileUploader"] label,
+        [data-testid="stFileUploader"] label p {
+            color: #111827 !important;
+            font-weight: 600;
+        }
         [data-testid="stFileUploader"] section {
             background-color: #FFFFFF;
             border: 1.5px dashed #C7D6D3;
             border-radius: 14px;
             padding: 1rem;
+            color: #374151;
+        }
+        [data-testid="stFileUploader"] section small,
+        [data-testid="stFileUploader"] section span {
+            color: #6B7280 !important;
+        }
+        [data-testid="stFileUploader"] section button {
+            background-color: #ECFDF5 !important;
+            color: #065F46 !important;
+            border: 1px solid #A7F3D0 !important;
         }
         [data-testid="stFileUploader"] section:hover {
             border-color: #10B981;
         }
 
-        /* Primary/secondary button polish */
+        /* Crisp light buttons (secondary + primary) */
         .stButton > button {
             border-radius: 10px;
             font-weight: 600;
+            background-color: #FFFFFF;
+            color: #111827;
+            border: 1px solid #D1D5DB;
+        }
+        .stButton > button:hover {
+            background-color: #F3F4F6;
+            border-color: #9CA3AF;
+            color: #111827;
+        }
+        .stButton > button[kind="primary"] {
+            background-color: #059669;
+            color: #FFFFFF;
+            border: 1px solid #059669;
+        }
+        .stButton > button[kind="primary"]:hover {
+            background-color: #047857;
+            border-color: #047857;
+            color: #FFFFFF;
+        }
+
+        /* Light bordered containers & expanders */
+        [data-testid="stVerticalBlockBorderWrapper"] {
+            background-color: #FFFFFF;
+            border-radius: 14px;
+            border-color: #E5E7EB;
         }
         </style>
         """,
@@ -272,32 +316,32 @@ def render_sidebar(
     safe_label = html.escape(dataset_label)
     with st.sidebar:
         st.markdown(
-            """
-            <div class="ss-brand">
-                <div class="ss-brand-icon">💳</div>
+            textwrap.dedent(
+                """
+                <div class="ss-brand">
+                <div class="ss-brand-icon">SS</div>
                 <div>
-                    <div class="ss-brand-title">SpendSense</div>
-                    <div class="ss-brand-sub">Expense Claim Analyser</div>
+                <div class="ss-brand-title">SpendSense</div>
+                <div class="ss-brand-sub">Expense Claim Analyser</div>
                 </div>
-            </div>
-            """,
+                </div>
+                """
+            ).strip(),
             unsafe_allow_html=True,
         )
 
-        st.page_link("pages/1_Upload_Overview.py", label="Upload & Overview", icon="☁️")
-        st.page_link("pages/2_Spend_Dashboard.py", label="Spend Dashboard", icon="📊")
-        st.page_link("pages/3_Claims_Explorer.py", label="Claims Explorer", icon="🔍")
-        st.page_link("pages/4_Policy_Review.py", label="Policy Review", icon="📋")
-        st.page_link("pages/5_Ask_SpendSense.py", label="Ask SpendSense", icon="💬")
+        st.page_link("pages/1_Upload_Overview.py", label="Overview")
 
         st.markdown(
-            f"""
-            <div class="ss-sidebar-footer">
+            textwrap.dedent(
+                f"""
+                <div class="ss-sidebar-footer">
                 <div class="ss-sidebar-footer-label">Active dataset</div>
                 <div class="ss-sidebar-footer-title">{safe_label}</div>
                 <div class="ss-sidebar-footer-sub">{total_claims} claims · Finance Reviewer</div>
-            </div>
-            """,
+                </div>
+                """
+            ).strip(),
             unsafe_allow_html=True,
         )
 
@@ -305,7 +349,7 @@ def render_sidebar(
 def render_kpi_card(
     label: str,
     value_html: str,
-    icon: str,
+    icon: str = "",
     icon_bg: str = "#ECFDF5",
     icon_color: str = "#059669",
     subtext: str = "",
@@ -319,18 +363,10 @@ def render_kpi_card(
         if subtext
         else ""
     )
-    st.markdown(
-        f"""
-        <div class="ss-kpi-card">
-            <div class="ss-kpi-top">
-                <div class="ss-kpi-label">{safe_label}</div>
-                <div class="ss-kpi-icon" style="background-color:{icon_bg};color:{icon_color};">{icon}</div>
-            </div>
-            <div>
-                <div class="{value_class}">{value_html}</div>
-                {sub_html}
-            </div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+    # Render each KPI component through Streamlit so HTML parser boundaries
+    # cannot leak closing tags into the visible card content.
+    with st.container(border=True):
+        st.markdown(f"**{safe_label}**")
+        st.markdown(f'<div class="{value_class}">{value_html}</div>', unsafe_allow_html=True)
+        if subtext:
+            st.caption(subtext)

@@ -1,6 +1,5 @@
 """Upload & Overview screen (Member 1) for SpendSense."""
 
-from datetime import datetime
 import html
 import pandas as pd
 import streamlit as st
@@ -8,7 +7,6 @@ import streamlit as st
 from utils.api_client import (
     categorise_missing_claims,
     get_overview,
-    load_sample_dataset,
     save_claim_category,
     upload_csv_files,
 )
@@ -101,7 +99,7 @@ def _build_full_dataframe(preview_claims: list[dict]) -> pd.DataFrame:
 
 def _render_ai_categorise_section(missing_count: int) -> None:
     """Render the AI Auto-Categorise workflow for missing-category claims."""
-    st.markdown("<div style='height:1rem;'></div>", unsafe_allow_html=True)
+    st.write("")
     with st.container(border=True):
         top_left, top_right = st.columns([3, 1])
         with top_left:
@@ -112,7 +110,7 @@ def _render_ai_categorise_section(missing_count: int) -> None:
             )
         with top_right:
             run_ai = st.button(
-                "✨ Suggest categories",
+                "Suggest categories",
                 use_container_width=True,
                 disabled=(missing_count == 0),
                 type="primary",
@@ -207,27 +205,10 @@ dataset_label = _resolve_dataset_label(total_claims)
 render_sidebar(total_claims=total_claims, dataset_label=dataset_label)
 
 # Header Row
-header_left, header_right = st.columns([3.5, 1.3])
-with header_left:
-    st.markdown('<h1 class="ss-page-title">Upload &amp; Overview</h1>', unsafe_allow_html=True)
-    st.markdown(
-        f'<div class="ss-page-subtitle">Active dataset: {html.escape(dataset_label)} · '
-        f'{policy_rule_count} policy rules</div>',
-        unsafe_allow_html=True,
-    )
-with header_right:
-    st.markdown("<div style='height:0.35rem;'></div>", unsafe_allow_html=True)
-    if st.button("✨ Load sample dataset", use_container_width=True):
-        with st.spinner("Loading sample dataset into SQLite..."):
-            sample_res = load_sample_dataset()
-        if sample_res.get("success"):
-            st.session_state["dataset_label"] = "Sample dataset"
-            st.session_state["ai_suggestions"] = []
-            st.rerun()
-        else:
-            st.error(sample_res.get("message", "Failed to load sample dataset."))
+st.markdown('<h1 class="ss-page-title">Upload &amp; Overview</h1>', unsafe_allow_html=True)
+st.caption(f"Active dataset: {dataset_label} · {policy_rule_count} policy rules")
 
-st.markdown("<div style='height:0.75rem;'></div>", unsafe_allow_html=True)
+st.write("")
 
 # Dual CSV Uploaders
 up_left, up_right = st.columns(2)
@@ -264,7 +245,7 @@ if claims_file is not None or policy_file is not None:
             else:
                 st.error(upload_res.get("message", "CSV import failed."))
 
-st.markdown("<div style='height:0.9rem;'></div>", unsafe_allow_html=True)
+st.write("")
 
 # 5 KPI Cards Row
 kpi_cols = st.columns(5)
@@ -272,7 +253,7 @@ with kpi_cols[0]:
     render_kpi_card(
         label="TOTAL CLAIMS",
         value_html=str(total_claims),
-        icon="📚",
+        icon="",
         icon_bg="#ECFDF5",
         icon_color="#059669",
     )
@@ -280,7 +261,7 @@ with kpi_cols[1]:
     render_kpi_card(
         label="TOTAL SPEND",
         value_html=format_inr(total_amount_inr),
-        icon="₹",
+        icon="",
         icon_bg="#ECFDF5",
         icon_color="#059669",
     )
@@ -288,7 +269,7 @@ with kpi_cols[2]:
     render_kpi_card(
         label="DATE RANGE",
         value_html=format_date_range(start_date, end_date),
-        icon="📅",
+        icon="",
         icon_bg="#ECFDF5",
         icon_color="#059669",
         compact_value=True,
@@ -297,7 +278,7 @@ with kpi_cols[3]:
     render_kpi_card(
         label="MISSING CATEGORY",
         value_html=str(missing_category_count),
-        icon="🏷️",
+        icon="",
         icon_bg="#FEF3C7",
         icon_color="#D97706",
     )
@@ -306,22 +287,17 @@ with kpi_cols[4]:
     render_kpi_card(
         label="DUPLICATE CLAIMS",
         value_html=str(duplicate_count),
-        icon="📑",
+        icon="",
         icon_bg="#FEE2E2",
         icon_color="#DC2626",
         subtext=dup_sub,
     )
 
-st.markdown("<div style='height:1.1rem;'></div>", unsafe_allow_html=True)
+st.write("")
 
 # Claims Preview Card
 with st.container(border=True):
-    prev_left, prev_right = st.columns([4, 1.2])
-    with prev_left:
-        st.markdown("#### Claims preview")
-    with prev_right:
-        if st.button("Open explorer →", use_container_width=True):
-            st.switch_page("pages/3_Claims_Explorer.py")
+    st.markdown("#### Claims preview")
 
     if preview_claims:
         preview_df = _build_preview_dataframe(preview_claims)
@@ -359,7 +335,7 @@ with st.container(border=True):
                 )
     else:
         st.info(
-            "No claims loaded yet. Upload `expense_claims.csv` above or click **Load sample dataset**."
+            "No claims loaded yet. Upload `expense_claims.csv` above to get started."
         )
 
 if total_claims > 0:
