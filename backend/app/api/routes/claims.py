@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Query
 
@@ -22,15 +22,67 @@ DEFAULT_CLAIMS_CSV = REPO_ROOT / "P1_SpendSense_Data" / "expense_claims.csv"
 DEFAULT_POLICY_CSV = REPO_ROOT / "P1_SpendSense_Data" / "expense_policy.csv"
 
 
-def _get_all_claims():
-    """Load claims from shared SQLite store (Yasir claims + Adithya reviews) with CSV fallback."""
+def _overlay_from_policy_review_service(claims: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Overlay Member 4 ReviewService decisions and flags directly when available."""
+    try:
+        from backend.app.services.review_service import ReviewService
+    except Exception:
+        return claims
+
+    try:
+        service = ReviewService(
+            claims_csv_path=DEFAULT_CLAIMS_CSV,
+            policy_csv_path=DEFAULT_POLICY_CSV,
+        )
+        decisions = service.get_all_decisions()
+        flagged_list = service.list_flagged_claims()
+    except Exception:
+        return claims
+
+    flagged_by_id = {item.claim.claim_id: item for item in flagged_list}
+    merged: List[Dict[str, Any]] = []
+    for claim in claims:
+        item = dict(claim)
+        cid = item["claim_id"]
+
+        decision = decisions.get(cid)
+        if decision is not None:
+            item["review_status"] = decision.status.value
+            item["review_comment"] = decision.comment
+
+        flagged_entry = flagged_by_id.get(cid)
+        if flagged_entry is not None:
+            item["review_status"] = flagged_entry.review.status.value
+            item["review_comment"] = flagged_entry.review.comment
+            converted_flags = [
+                {
+                    "code": f.rule_code,
+                    "reason": f.reason,
+                    "severity": "high" if f.severity == "high" else "medium",
+                    "related_claim_ids": list(item.get("duplicate_of") or [])
+                    if f.rule_code == "DUPLICATE"
+                    else [],
+                }
+                for f in flagged_entry.flags
+            ]
+            if converted_flags:
+                item["flags"] = converted_flags
+                item["is_flagged"] = True
+                item["is_duplicate"] = any(f["code"] == "DUPLICATE" for f in converted_flags)
+
+        merged.append(item)
+    return merged
+
+
+def _get_all_claims() -> List[Dict[str, Any]]:
+    """Load claims from shared SQLite store and overlay Member 4 ReviewService decisions."""
     db_path = resolve_sqlite_path(REPO_ROOT)
     claims, _ = load_claims_from_sqlite_or_csv(
         db_path=db_path,
         claims_csv_path=DEFAULT_CLAIMS_CSV,
         policy_csv_path=DEFAULT_POLICY_CSV,
     )
-    return claims
+    return _overlay_from_policy_review_service(claims)
 
 
 @router.get("", response_model=ClaimListResponse)

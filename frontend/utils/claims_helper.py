@@ -12,6 +12,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import requests
+from dotenv import load_dotenv
+
+load_dotenv()
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
@@ -155,10 +158,16 @@ def _overlay_policy_reviews_from_api(
 
 def load_claims_data(api_base_url: Optional[str] = None) -> Tuple[List[Dict[str, Any]], str]:
     """Load claims from Backend API (/api/v1/claims) -> Shared SQLite -> CSV Data Pack fallback."""
-    resolved_api = api_base_url or os.getenv("API_BASE_URL", "http://127.0.0.1:8000")
+    resolved_api = (api_base_url or os.getenv("API_BASE_URL") or "http://127.0.0.1:8000").strip()
     api_claims = _try_load_from_api(resolved_api)
     if api_claims is not None:
-        return api_claims, f"Live Backend API ({resolved_api})"
+        synced_claims, synced_policy_api = _overlay_policy_reviews_from_api(api_claims, resolved_api)
+        if not synced_policy_api:
+            db_path = resolve_sqlite_path(REPO_ROOT)
+            from backend.app.services.claim_query_service import overlay_policy_reviews  # noqa: E402
+
+            synced_claims = overlay_policy_reviews(synced_claims, db_path)
+        return synced_claims, f"Live Backend API ({resolved_api})"
 
     db_path = resolve_sqlite_path(REPO_ROOT)
     claims, source_label = load_claims_from_sqlite_or_csv(
@@ -179,7 +188,9 @@ def get_filter_options(claims: List[Dict[str, Any]]) -> Dict[str, List[str]]:
     categories = sorted({(c.get("category") or "").strip() or "(Uncategorised)" for c in claims})
     months = sorted({str(c.get("claim_date", ""))[:7] for c in claims if len(str(c.get("claim_date", ""))) >= 7})
     payment_modes = sorted({c["payment_mode"] for c in claims if c.get("payment_mode")})
-    review_statuses = sorted({c.get("review_status") or "Pending" for c in claims})
+    base_statuses = {"Pending", "Approved", "Rejected"}
+    dynamic_statuses = {c.get("review_status") or "Pending" for c in claims}
+    review_statuses = sorted(base_statuses | dynamic_statuses)
     return {
         "departments": departments,
         "categories": categories,

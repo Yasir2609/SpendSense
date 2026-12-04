@@ -148,12 +148,23 @@ def load_claims_from_csv(
 
 def resolve_sqlite_path(repo_root: Path, database_url: Optional[str] = None) -> Path:
     """Resolve DATABASE_URL (e.g. sqlite:///./spendsense.db) to a local Path."""
+    try:
+        from dotenv import load_dotenv
+
+        load_dotenv(repo_root / ".env")
+    except ImportError:
+        pass
+
     raw_url = (database_url or os.getenv("DATABASE_URL") or "sqlite:///./spendsense.db").strip()
     if raw_url.startswith("sqlite:///"):
         raw_path = raw_url[len("sqlite:///") :]
         db_path = Path(raw_path)
         if not db_path.is_absolute():
-            return (repo_root / db_path).resolve()
+            root_candidate = (repo_root / db_path).resolve()
+            backend_candidate = (repo_root / "backend" / db_path).resolve()
+            if root_candidate.exists() or not backend_candidate.exists():
+                return root_candidate
+            return backend_candidate
         return db_path
     return (repo_root / "spendsense.db").resolve()
 

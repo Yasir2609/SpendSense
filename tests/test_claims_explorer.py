@@ -22,6 +22,7 @@ from frontend.utils.claims_helper import (
     format_display_date,
     format_inr,
     get_filter_options,
+    load_claims_data,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -178,6 +179,69 @@ class TestClaimsExplorer(unittest.TestCase):
         self.assertEqual(target["review_status"], "Approved")
         self.assertEqual(target["review_comment"], "VP approved")
         self.assertEqual(target["flags"][0]["rule_code"], "FINANCE_REVIEW")
+
+    def test_load_claims_data_always_overlays_policy_flags_over_claims_api(self) -> None:
+        claims_api_resp = Mock()
+        claims_api_resp.status_code = 200
+        claims_api_resp.json.return_value = {
+            "claims": [
+                {
+                    "claim_id": "CLM1151",
+                    "employee_id": "E103",
+                    "employee_name": "Rohan Reddy",
+                    "department": "Finance",
+                    "claim_date": "2026-10-21",
+                    "category": "Client Entertainment",
+                    "merchant": "The Leela",
+                    "description": "Client dinner",
+                    "amount_inr": 32500,
+                    "payment_mode": "Personal Card",
+                    "review_status": "Pending",
+                    "review_comment": "",
+                }
+            ]
+        }
+        policy_api_resp = Mock()
+        policy_api_resp.status_code = 200
+        policy_api_resp.json.return_value = {
+            "success": True,
+            "data": [
+                {
+                    "claim": {"claim_id": "CLM1151"},
+                    "flags": [
+                        {
+                            "rule_code": "FINANCE_REVIEW",
+                            "category": "Any",
+                            "reason": "Exceeds ₹25,000",
+                            "severity": "high",
+                        }
+                    ],
+                    "review": {
+                        "claim_id": "CLM1151",
+                        "status": "Rejected",
+                        "comment": "Missing leadership sign-off",
+                    },
+                }
+            ],
+        }
+
+        def _fake_get(url: str, timeout: float = 1.5, **kwargs):
+            if url.endswith("/api/v1/claims"):
+                return claims_api_resp
+            if url.endswith("/api/v1/policy/flags"):
+                return policy_api_resp
+            raise AssertionError(f"Unexpected URL: {url}")
+
+        with patch("frontend.utils.claims_helper.requests.get", side_effect=_fake_get):
+            loaded, source = load_claims_data("http://127.0.0.1:8000")
+
+        self.assertIn("Live Backend API", source)
+        self.assertEqual(loaded[0]["review_status"], "Rejected")
+        self.assertEqual(loaded[0]["review_comment"], "Missing leadership sign-off")
+        self.assertEqual(loaded[0]["flags"][0]["code"], "FINANCE_REVIEW")
+
+        opts = get_filter_options(loaded)
+        self.assertEqual(opts["review_statuses"], ["Approved", "Pending", "Rejected"])
 
     def test_sqlite_integration_with_yasir_and_adithya_tables(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
