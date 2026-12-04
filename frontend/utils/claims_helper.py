@@ -5,9 +5,7 @@ from __future__ import annotations
 import csv
 import html
 import io
-import json
 import os
-import sqlite3
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -22,14 +20,15 @@ if str(REPO_ROOT) not in sys.path:
 from backend.app.services.claim_query_service import (  # noqa: E402
     enrich_claims_with_flags,
     filter_claims,
-    load_claims_from_csv,
+    load_claims_from_sqlite_or_csv,
     load_policy_limits,
+    normalize_claim_record,
+    resolve_sqlite_path,
     sort_claims,
 )
 
 DEFAULT_CLAIMS_CSV = REPO_ROOT / "P1_SpendSense_Data" / "expense_claims.csv"
 DEFAULT_POLICY_CSV = REPO_ROOT / "P1_SpendSense_Data" / "expense_policy.csv"
-DEFAULT_SQLITE_PATH = REPO_ROOT / "spendsense.db"
 
 
 def format_display_date(iso_date: str) -> str:
@@ -67,48 +66,10 @@ def format_inr(amount: int) -> str:
     return f"{sign}₹{formatted_rest},{last_three}"
 
 
-def _normalize_api_claim(raw: Dict[str, Any]) -> Dict[str, Any]:
-    """Normalize a claim payload returned from backend API or SQLite."""
-    flags = raw.get("flags") or []
-    if isinstance(flags, str):
-        try:
-            flags = json.loads(flags)
-        except ValueError:
-            flags = []
-
-    duplicate_of = raw.get("duplicate_of") or []
-    if isinstance(duplicate_of, str):
-        try:
-            duplicate_of = json.loads(duplicate_of)
-        except ValueError:
-            duplicate_of = [x.strip() for x in duplicate_of.split(",") if x.strip()]
-
-    return {
-        "claim_id": str(raw.get("claim_id") or "").strip(),
-        "employee_id": str(raw.get("employee_id") or "").strip(),
-        "employee_name": str(raw.get("employee_name") or "").strip(),
-        "department": str(raw.get("department") or "").strip(),
-        "claim_date": str(raw.get("claim_date") or "").strip(),
-        "category": str(raw.get("category") or "").strip(),
-        "suggested_category": raw.get("suggested_category"),
-        "ai_categorised": bool(raw.get("ai_categorised", False)),
-        "merchant": str(raw.get("merchant") or "").strip(),
-        "description": str(raw.get("description") or "").strip(),
-        "amount_inr": int(float(raw.get("amount_inr") or 0)),
-        "payment_mode": str(raw.get("payment_mode") or "").strip(),
-        "flags": flags if isinstance(flags, list) else [],
-        "is_flagged": bool(raw.get("is_flagged", bool(flags))),
-        "is_duplicate": bool(raw.get("is_duplicate", False)),
-        "duplicate_of": duplicate_of if isinstance(duplicate_of, list) else [],
-        "review_status": str(raw.get("review_status") or "Pending").strip() or "Pending",
-        "review_comment": str(raw.get("review_comment") or "").strip(),
-    }
-
-
 def _try_load_from_api(api_base_url: str) -> Optional[List[Dict[str, Any]]]:
-    """Attempt to fetch claims from the FastAPI backend."""
+    """Attempt to fetch claims from the FastAPI backend (/api/v1/claims first per main.py)."""
     base = api_base_url.rstrip("/")
-    for endpoint in (f"{base}/claims", f"{base}/api/claims"):
+    for endpoint in (f"{base}/api/v1/claims", f"{base}/claims", f"{base}/api/claims"):
         try:
             resp = requests.get(endpoint, timeout=1.5)
             if resp.status_code != 200:
@@ -116,53 +77,70 @@ def _try_load_from_api(api_base_url: str) -> Optional[List[Dict[str, Any]]]:
             payload = resp.json()
             items = payload.get("claims") if isinstance(payload, dict) else payload
             if isinstance(items, list) and items:
-                normalized = [_normalize_api_claim(item) for item in items]
-                # Ensure policy/duplicate flags are always populated even if upstream omits them
+                normalized = [normalize_claim_record(item) for item in items]
                 if any("flags" not in item for item in items):
                     limits, high_limit = load_policy_limits(DEFAULT_POLICY_CSV)
-                    return enrich_claims_with_flags(normalized, limits=limits, high_value_limit=high_limit)
+                    return enrich_claims_with_flags(
+                        normalized, limits=limits, high_value_limit=high_limit
+                    )
                 return normalized
         except (requests.RequestException, ValueError, TypeError):
             continue
     return None
 
 
-def _try_load_from_sqlite(db_path: Path) -> Optional[List[Dict[str, Any]]]:
-    """Attempt to read claims from local SQLite database if a claims table exists."""
-    if not db_path.exists():
-        return None
+def _overlay_policy_reviews_from_api(
+    claims: List[Dict[str, Any]],
+    api_base_url: str,
+) -> Tuple[List[Dict[str, Any]], bool]:
+    """Overlay Member 4's /api/v1/policy/flagged review status & comments when backend is running."""
+    base = api_base_url.rstrip("/")
     try:
-        conn = sqlite3.connect(str(db_path))
-        conn.row_factory = sqlite3.Row
-        cursor = conn.cursor()
-        cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='claims'")
-        if cursor.fetchone() is None:
-            conn.close()
-            return None
-        rows = cursor.execute("SELECT * FROM claims").fetchall()
-        conn.close()
-        if not rows:
-            return None
-        normalized = [_normalize_api_claim(dict(row)) for row in rows]
-        limits, high_limit = load_policy_limits(DEFAULT_POLICY_CSV)
-        return enrich_claims_with_flags(normalized, limits=limits, high_value_limit=high_limit)
-    except sqlite3.Error:
-        return None
+        resp = requests.get(f"{base}/api/v1/policy/flagged", params={"status": "All"}, timeout=1.5)
+        if resp.status_code != 200:
+            return claims, False
+        payload = resp.json()
+        items = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(items, list):
+            return claims, False
+    except (requests.RequestException, ValueError, TypeError):
+        return claims, False
+
+    by_id = {str(item.get("claim_id") or "").strip(): item for item in items if isinstance(item, dict)}
+    if not by_id:
+        return claims, False
+
+    updated: List[Dict[str, Any]] = []
+    for claim in claims:
+        item = dict(claim)
+        policy_item = by_id.get(item["claim_id"])
+        if policy_item is not None:
+            if policy_item.get("review_status"):
+                item["review_status"] = str(policy_item["review_status"]).strip()
+            if policy_item.get("review_comment") is not None:
+                item["review_comment"] = str(policy_item["review_comment"]).strip()
+        updated.append(item)
+    return updated, True
 
 
 def load_claims_data(api_base_url: Optional[str] = None) -> Tuple[List[Dict[str, Any]], str]:
-    """Load claims from Backend API -> Local SQLite -> CSV Data Pack fallback."""
+    """Load claims from Backend API (/api/v1/claims) -> Shared SQLite -> CSV Data Pack fallback."""
     resolved_api = api_base_url or os.getenv("API_BASE_URL", "http://127.0.0.1:8000")
     api_claims = _try_load_from_api(resolved_api)
     if api_claims is not None:
         return api_claims, f"Live Backend API ({resolved_api})"
 
-    sqlite_claims = _try_load_from_sqlite(DEFAULT_SQLITE_PATH)
-    if sqlite_claims is not None:
-        return sqlite_claims, f"Local SQLite ({DEFAULT_SQLITE_PATH.name})"
+    db_path = resolve_sqlite_path(REPO_ROOT)
+    claims, source_label = load_claims_from_sqlite_or_csv(
+        db_path=db_path,
+        claims_csv_path=DEFAULT_CLAIMS_CSV,
+        policy_csv_path=DEFAULT_POLICY_CSV,
+    )
 
-    csv_claims = load_claims_from_csv(DEFAULT_CLAIMS_CSV, DEFAULT_POLICY_CSV)
-    return csv_claims, f"CSV Data Pack ({DEFAULT_CLAIMS_CSV.name})"
+    claims, synced_policy_api = _overlay_policy_reviews_from_api(claims, resolved_api)
+    if synced_policy_api:
+        source_label = f"{source_label} + Policy API"
+    return claims, source_label
 
 
 def get_filter_options(claims: List[Dict[str, Any]]) -> Dict[str, List[str]]:

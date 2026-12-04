@@ -7,10 +7,11 @@ from typing import List, Optional
 
 from fastapi import APIRouter, HTTPException, Query
 
-from backend.app.schemas.claim import ClaimListResponse, ClaimOut
+from backend.app.schemas.claims_explorer import ClaimListResponse, ClaimOut
 from backend.app.services.claim_query_service import (
     filter_claims,
-    load_claims_from_csv,
+    load_claims_from_sqlite_or_csv,
+    resolve_sqlite_path,
     sort_claims,
 )
 
@@ -22,8 +23,14 @@ DEFAULT_POLICY_CSV = REPO_ROOT / "P1_SpendSense_Data" / "expense_policy.csv"
 
 
 def _get_all_claims():
-    """Load claims from repository/database when available, otherwise from default CSVs."""
-    return load_claims_from_csv(DEFAULT_CLAIMS_CSV, DEFAULT_POLICY_CSV)
+    """Load claims from shared SQLite store (Yasir claims + Adithya reviews) with CSV fallback."""
+    db_path = resolve_sqlite_path(REPO_ROOT)
+    claims, _ = load_claims_from_sqlite_or_csv(
+        db_path=db_path,
+        claims_csv_path=DEFAULT_CLAIMS_CSV,
+        policy_csv_path=DEFAULT_POLICY_CSV,
+    )
+    return claims
 
 
 @router.get("", response_model=ClaimListResponse)

@@ -23,11 +23,13 @@ from frontend.utils.claims_helper import (  # noqa: E402
     load_claims_data,
 )
 
-st.set_page_config(
-    page_title="Claims Explorer · SpendSense",
-    page_icon="🔎",
-    layout="wide",
-)
+# Guard page config when launched inside Anjan's unified frontend/app.py multipage shell
+if not st.session_state.get("spendsense_configured"):
+    st.set_page_config(
+        page_title="Claims Explorer · SpendSense",
+        page_icon="🔎",
+        layout="wide",
+    )
 
 PAGE_SIZE = 15
 
@@ -381,10 +383,10 @@ def _flags_pills_html(flags: List[Dict[str, Any]]) -> str:
         return ""
     pills: List[str] = []
     for flag in flags:
-        code = flag.get("code", "")
-        if code == "DUPLICATE_CLAIM":
+        code = str(flag.get("code", "")).upper()
+        if code in ("DUPLICATE_CLAIM", "DUPLICATE"):
             pills.append('<span class="ss-pill ss-flag-duplicate">⧉ Duplicate</span>')
-        elif code == "HIGH_VALUE_FINANCE_REVIEW":
+        elif code in ("HIGH_VALUE_FINANCE_REVIEW", "FINANCE_REVIEW"):
             pills.append('<span class="ss-pill ss-flag-high">◆ High Value</span>')
         else:
             pills.append('<span class="ss-pill ss-flag-policy">⚠ Policy Violation</span>')
@@ -517,7 +519,8 @@ def main() -> None:
     flagged_pending = sum(
         1 for c in all_claims if c.get("is_flagged") and (c.get("review_status") or "Pending") == "Pending"
     )
-    _render_sidebar_chrome(len(all_claims), flagged_pending, data_source)
+    if not st.session_state.get("spendsense_configured"):
+        _render_sidebar_chrome(len(all_claims), flagged_pending, data_source)
 
     options = get_filter_options(all_claims)
 
