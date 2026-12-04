@@ -85,3 +85,8 @@ def reject_claim(claim_id: str, comment: str) -> Tuple[bool, Any, str]:
 def reset_claim(claim_id: str) -> Tuple[bool, Any, str]:
     """Reset a claim's review status to Pending via POST /api/v1/claims/{claim_id}/reset."""
     return api_post(f"/api/v1/claims/{claim_id}/reset", {})
+
+
+def reset_all_claims() -> Tuple[bool, Any, str]:
+    """Reset all reviewed claims back to Pending via POST /api/v1/policy/reset-all."""
+    return api_post("/api/v1/policy/reset-all", {})

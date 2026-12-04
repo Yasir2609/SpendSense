@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from sqlalchemy import Column, MetaData, String, Table, create_engine, inspect, select, text
+from sqlalchemy import Column, MetaData, String, Table, create_engine, delete, inspect, select, text
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
@@ -331,6 +331,20 @@ class ReviewService:
             updated_at=updated_at,
         )
         return detail
+
+    def reset_all_reviews(self, session: Optional[Session] = None) -> int:
+        """Reset all persisted review decisions back to Pending by clearing policy_reviews."""
+        db, should_close = self._get_session(session)
+        try:
+            result = db.execute(delete(POLICY_REVIEWS_TABLE))
+            db.commit()
+            return int(result.rowcount or 0)
+        except SQLAlchemyError as exc:
+            db.rollback()
+            raise ReviewRuleError("Failed to reset all review decisions.", 500) from exc
+        finally:
+            if should_close:
+                db.close()
 
     def get_summary(
         self,

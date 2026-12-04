@@ -146,3 +146,17 @@ def reset_claim_review(claim_id: str) -> ApiResponse[FlaggedClaim] | JSONRespons
         )
     except ReviewRuleError as exc:
         return _error_response(exc)
+
+
+@router.post("/policy/reset-all", response_model=ApiResponse[dict])
+def reset_all_claim_reviews() -> ApiResponse[dict] | JSONResponse:
+    """Reset all reviewed claims back to Pending and clear saved comments."""
+    try:
+        reset_count = _review_service.reset_all_reviews()
+        return ApiResponse(
+            success=True,
+            message=f"Reset {reset_count} review(s) to Pending",
+            data={"reset_count": reset_count},
+        )
+    except ReviewRuleError as exc:
+        return _error_response(exc)

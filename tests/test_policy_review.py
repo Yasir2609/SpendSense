@@ -119,6 +119,7 @@ def test_api_routes_business_rules_and_persistence(tmp_path: Path) -> None:
         "/api/v1/claims/{claim_id}/approve",
         "/api/v1/claims/{claim_id}/reject",
         "/api/v1/claims/{claim_id}/reset",
+        "/api/v1/policy/reset-all",
     }.issubset(route_paths)
 
     try:
@@ -193,5 +194,11 @@ def test_api_routes_business_rules_and_persistence(tmp_path: Path) -> None:
         persisted = reloaded.get_claim_flags("CLM1153")
         assert persisted.review.status == ReviewStatus.REJECTED
         assert persisted.review.comment == "Duplicate of CLM1144"
+
+        policy._review_service = reloaded
+        reset_all_resp = policy.reset_all_claim_reviews()
+        assert reset_all_resp.success is True
+        assert reset_all_resp.data["reset_count"] == 2
+        assert reloaded.get_summary().pending_count == 20
     finally:
         reloaded.engine.dispose()
