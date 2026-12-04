@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app.api.routes import ai, ask, claims, upload
+from app.api.routes import ai, claims, upload
 from app.database.connection import init_db
 from backend.app.api.routes import dashboard, policy
 from app.core.config import settings
@@ -19,7 +19,7 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(title=settings.APP_NAME, lifespan=lifespan)
 
-for router in (upload.router, claims.router, ai.router, ask.router, dashboard.router, policy.router):
+for router in (upload.router, claims.router, ai.router, dashboard.router, policy.router):
     app.include_router(router)
 
 

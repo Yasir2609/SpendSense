@@ -391,7 +391,6 @@ def render_sidebar(
         st.page_link("pages/2_Spend_Dashboard.py", label="Spend Dashboard")
         st.page_link("pages/3_Claims_Explorer.py", label="Claims Explorer")
         st.page_link("pages/4_Policy_Review.py", label="Policy Review")
-        st.page_link("pages/5_Ask_SpendSense.py", label="Ask SpendSense")
 
         st.markdown(
             textwrap.dedent(

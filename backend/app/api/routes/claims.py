@@ -16,6 +16,7 @@ from app.database.repository import (
 from app.schemas.claim import ClaimCategoryUpdateRequest
 from app.services.ai_service import get_allowed_categories
 from app.utils.helpers import build_response
+from backend.app.services.review_service import ReviewService
 
 router = APIRouter(prefix=settings.API_V1_PREFIX, tags=["Claims"])
 
@@ -25,6 +26,12 @@ def list_claims(db: Session = Depends(get_db)):
     """Return the shared SQLite claims for the dashboard and claims explorer."""
     try:
         items = [claim_to_schema(claim).model_dump() for claim in get_all_claims(db)]
+        decisions = ReviewService().get_all_decisions()
+        for item in items:
+            decision = decisions.get(item["claim_id"])
+            if decision is not None:
+                item["review_status"] = decision.status.value
+                item["reviewer_comment"] = decision.comment
         return build_response(
             success=True,
             message="Claims retrieved successfully",

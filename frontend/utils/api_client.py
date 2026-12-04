@@ -101,10 +101,6 @@ def reset_all_claims() -> tuple[bool, Any, str]:
     return _review_action("/policy/reset-all")
 
 
-def ask_question(question: str) -> dict[str, Any]:
-    return _request("POST", "/ask", json={"question": question}, timeout=AI_TIMEOUT_SECONDS)
-
-
 def _error_response(message: str) -> dict[str, Any]:
     """Return a standard error dictionary matching the backend envelope."""
     return {

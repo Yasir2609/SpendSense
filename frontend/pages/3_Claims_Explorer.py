@@ -419,7 +419,6 @@ def _render_sidebar_chrome(total_claims: int, flagged_pending: int, data_source:
         st.page_link("pages/2_Spend_Dashboard.py", label="Spend Dashboard")
         st.page_link("pages/3_Claims_Explorer.py", label="Claims Explorer")
         st.page_link("pages/4_Policy_Review.py", label="Policy Review")
-        st.page_link("pages/5_Ask_SpendSense.py", label="Ask SpendSense")
 
 
 def _render_claim_detail_card(
@@ -524,8 +523,17 @@ def main() -> None:
     flagged_pending = sum(
         1 for c in all_claims if c.get("is_flagged") and (c.get("review_status") or "Pending") == "Pending"
     )
-    if not st.session_state.get("spendsense_configured"):
-        _render_sidebar_chrome(len(all_claims), flagged_pending, data_source)
+    _render_sidebar_chrome(len(all_claims), flagged_pending, data_source)
+    _render_live_claims()
+
+
+@st.fragment(run_every="5s")
+def _render_live_claims() -> None:
+    """Refresh claim statuses periodically without rerendering sidebar elements."""
+    all_claims, _ = _load_live_claims()
+    if not all_claims:
+        st.error("No expense claims found. Upload `expense_claims.csv` on the Upload & Overview page.")
+        return
 
     options = get_filter_options(all_claims)
 
