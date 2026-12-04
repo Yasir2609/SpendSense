@@ -49,7 +49,11 @@ class ReviewRuleError(Exception):
 
 def resolve_database_url(database_url: Optional[str] = None) -> str:
     """Resolve DATABASE_URL to a SQLAlchemy SQLite URL anchored at repo root if relative."""
-    raw_url = (database_url or os.getenv("DATABASE_URL") or "sqlite:///./spendsense.db").strip()
+    env_url = os.getenv("DATABASE_URL")
+    if not database_url and not env_url and os.getenv("VERCEL"):
+        return "sqlite:////tmp/spendsense.db"
+
+    raw_url = (database_url or env_url or "sqlite:///./spendsense.db").strip()
     if raw_url.startswith("sqlite:///"):
         raw_path = raw_url[len("sqlite:///") :]
         db_path = Path(raw_path)
