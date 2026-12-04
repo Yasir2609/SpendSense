@@ -9,13 +9,34 @@ BASE_DIR = Path(__file__).resolve().parents[3]
 load_dotenv(BASE_DIR / ".env")
 
 
+def _resolve_database_url() -> str:
+    """Resolve relative sqlite:///./ paths against the project root."""
+    raw_url = os.getenv("DATABASE_URL", "sqlite:///./spendsense.db").strip()
+    if not raw_url:
+        raw_url = "sqlite:///./spendsense.db"
+    if raw_url.startswith("sqlite:///./"):
+        rel_path = raw_url.removeprefix("sqlite:///./")
+        return f"sqlite:///{(BASE_DIR / rel_path).as_posix()}"
+    return raw_url
+
+
+def _parse_timeout_seconds() -> int:
+    """Parse LLM timeout seconds safely even when env value is blank."""
+    raw_value = (os.getenv("LLM_TIMEOUT_SECONDS") or "30").strip()
+    try:
+        parsed = int(raw_value)
+        return parsed if parsed > 0 else 30
+    except ValueError:
+        return 30
+
+
 class Settings:
     """Application settings sourced from environment variables."""
 
     APP_NAME: str = "SpendSense – Expense Claim Analyser"
     API_V1_PREFIX: str = "/api/v1"
 
-    DATABASE_URL: str = os.getenv("DATABASE_URL", "sqlite:///./spendsense.db")
+    DATABASE_URL: str = _resolve_database_url()
     API_BASE_URL: str = os.getenv("API_BASE_URL", "http://127.0.0.1:8000")
 
     # Primary LLM provider (initially Groq, switchable to Gemini via .env)
@@ -28,7 +49,7 @@ class Settings:
     BACKUP_LLM_API_KEY: str = os.getenv("BACKUP_LLM_API_KEY", "").strip()
     BACKUP_LLM_MODEL: str = os.getenv("BACKUP_LLM_MODEL", "gemini-2.5-flash").strip()
 
-    LLM_TIMEOUT_SECONDS: int = int(os.getenv("LLM_TIMEOUT_SECONDS", "30"))
+    LLM_TIMEOUT_SECONDS: int = _parse_timeout_seconds()
 
 
 settings = Settings()

@@ -2,7 +2,7 @@
 
 import json
 from typing import Any
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.models.claim import Claim, PolicyRule
@@ -76,17 +76,12 @@ def get_all_policy_rules(db: Session) -> list[PolicyRule]:
 
 def get_missing_category_claims(db: Session) -> list[Claim]:
     """Return all claims that have a null, empty, or whitespace-only category."""
-    candidates = (
+    return (
         db.query(Claim)
-        .filter(or_(Claim.category.is_(None), Claim.category == ""))
+        .filter(or_(Claim.category.is_(None), func.trim(Claim.category) == ""))
         .order_by(Claim.claim_date.asc(), Claim.claim_id.asc())
         .all()
     )
-    return [
-        claim
-        for claim in candidates
-        if not claim.category or not claim.category.strip()
-    ]
 
 
 def replace_claims(db: Session, claim_records: list[dict[str, Any]]) -> int:
