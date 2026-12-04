@@ -12,6 +12,8 @@ from backend.app.services.claim_query_service import (
 from frontend.utils.claims_helper import (
     apply_explorer_query,
     claims_to_csv_bytes,
+    escape_html,
+    format_display_date,
     format_inr,
     get_filter_options,
 )
@@ -106,6 +108,8 @@ class TestClaimsExplorer(unittest.TestCase):
         self.assertEqual(format_inr(540), "₹540")
         self.assertEqual(format_inr(32500), "₹32,500")
         self.assertEqual(format_inr(1250000), "₹12,50,000")
+        self.assertEqual(format_display_date("2026-11-29"), "29 Nov 2026")
+        self.assertEqual(escape_html("<script>"), "&lt;script&gt;")
 
         opts = get_filter_options(self.claims)
         self.assertIn("(Uncategorised)", opts["categories"])

@@ -1,12 +1,12 @@
-"""Screen 3: Claims Explorer — searchable, sortable, filterable claims table with detail & flag inspection."""
+"""Screen 3: Claims Explorer — SpendSense Finance Reviewer UI."""
 
 from __future__ import annotations
 
+import math
 import sys
 from pathlib import Path
 from typing import Any, Dict, List
 
-import pandas as pd
 import streamlit as st
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -16,6 +16,8 @@ if str(REPO_ROOT) not in sys.path:
 from frontend.utils.claims_helper import (  # noqa: E402
     apply_explorer_query,
     claims_to_csv_bytes,
+    escape_html,
+    format_display_date,
     format_inr,
     get_filter_options,
     load_claims_data,
@@ -27,37 +29,234 @@ st.set_page_config(
     layout="wide",
 )
 
-SORT_OPTIONS: Dict[str, tuple[str, bool]] = {
-    "Date (Newest first)": ("claim_date", True),
-    "Date (Oldest first)": ("claim_date", False),
-    "Amount (Highest first)": ("amount_inr", True),
-    "Amount (Lowest first)": ("amount_inr", False),
-    "Flags (Most first)": ("flag_count", True),
-    "Employee Name (A → Z)": ("employee_name", False),
-    "Department (A → Z)": ("department", False),
-    "Claim ID (A → Z)": ("claim_id", False),
+PAGE_SIZE = 15
+
+FLAG_DROPDOWN_MAP = {
+    "All flags": "All",
+    "Flagged only": "Flagged Only",
+    "Duplicates only": "Duplicates Only",
+    "Policy violations only": "Policy Limit Breaches Only",
+    "Clean only": "Clean Only",
 }
 
-FLAG_FILTER_OPTIONS = [
-    "All",
-    "Flagged Only",
-    "Duplicates Only",
-    "Policy Limit Breaches Only",
-    "Clean Only",
+SORTABLE_HEADERS = [
+    ("claim_id", "Claim ID"),
+    ("employee_name", "Employee"),
+    ("department", "Department"),
+    ("claim_date", "Date"),
 ]
+
+
+def _inject_spendsense_css() -> None:
+    """Apply the SpendSense theme (dark teal sidebar, warm cream canvas, rounded white cards, pills)."""
+    st.markdown(
+        """
+        <style>
+        /* Main canvas */
+        .stApp {
+            background-color: #FAF9F6;
+            color: #0F172A;
+        }
+        [data-testid="stHeader"] {
+            background-color: #FAF9F6;
+        }
+        .block-container {
+            padding-top: 1.5rem;
+            padding-bottom: 2.5rem;
+            max-width: 1380px;
+        }
+
+        /* Sidebar matching SpendSense dark teal */
+        [data-testid="stSidebar"] {
+            background-color: #0D2426;
+            border-right: 1px solid #133437;
+        }
+        [data-testid="stSidebar"] * {
+            color: #E2E8F0;
+        }
+        [data-testid="stSidebarNav"] a {
+            border-radius: 10px;
+            margin: 2px 8px;
+            padding: 6px 10px;
+        }
+        [data-testid="stSidebarNav"] a[aria-current="page"] {
+            background-color: #133437;
+            color: #5EEAD4 !important;
+            font-weight: 600;
+        }
+
+        /* Brand & footer blocks inside sidebar */
+        .ss-brand {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 6px 4px 14px 4px;
+            border-bottom: 1px solid #1A3A3D;
+            margin-bottom: 12px;
+        }
+        .ss-brand-icon {
+            width: 36px;
+            height: 36px;
+            border-radius: 10px;
+            background: linear-gradient(135deg, #2DD4BF, #14B8A6);
+            color: #06282A !important;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 800;
+            font-size: 18px;
+        }
+        .ss-brand-title {
+            font-size: 16px;
+            font-weight: 700;
+            color: #FFFFFF !important;
+            line-height: 1.2;
+        }
+        .ss-brand-sub {
+            font-size: 11px;
+            color: #94A3B8 !important;
+        }
+        .ss-sidebar-footer {
+            margin-top: 24px;
+            padding: 12px;
+            border-radius: 10px;
+            background-color: #112D30;
+            border: 1px solid #1C4448;
+            font-size: 12px;
+        }
+
+        /* Page heading */
+        .ss-page-title {
+            font-size: 28px;
+            font-weight: 700;
+            color: #0F172A;
+            margin: 0;
+            letter-spacing: -0.02em;
+        }
+        .ss-page-sub {
+            font-size: 14px;
+            color: #64748B;
+            margin-top: 2px;
+            margin-bottom: 14px;
+        }
+
+        /* White rounded card wrapper */
+        .ss-card {
+            background-color: #FFFFFF;
+            border: 1px solid #E6E8E4;
+            border-radius: 14px;
+            padding: 16px 18px;
+            box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+            margin-bottom: 14px;
+        }
+
+        /* Table cell typography */
+        .ss-cell-main {
+            font-size: 13.5px;
+            font-weight: 600;
+            color: #0F172A;
+            line-height: 1.3;
+        }
+        .ss-cell-sub {
+            font-size: 11.5px;
+            color: #64748B;
+            line-height: 1.3;
+        }
+        .ss-cell-plain {
+            font-size: 13.5px;
+            color: #1E293B;
+            padding-top: 4px;
+        }
+        .ss-cell-amount {
+            font-size: 13.5px;
+            font-weight: 700;
+            color: #0F172A;
+            text-align: right;
+            padding-top: 4px;
+            font-variant-numeric: tabular-nums;
+        }
+        .ss-uncat {
+            font-size: 13px;
+            font-weight: 600;
+            color: #B45309;
+        }
+
+        /* Status & flag pills */
+        .ss-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            padding: 3px 10px;
+            border-radius: 999px;
+            font-size: 12px;
+            font-weight: 600;
+            line-height: 1.35;
+            white-space: nowrap;
+            margin: 2px 4px 2px 0;
+        }
+        .ss-status-pending { background: #FEF3C7; color: #B45309; }
+        .ss-status-approved { background: #DCFCE7; color: #15803D; }
+        .ss-status-rejected { background: #FEE2E2; color: #B91C1C; }
+
+        .ss-flag-policy { background: #FEF3C7; color: #92400E; border: 1px solid #FDE68A; }
+        .ss-flag-duplicate { background: #DBEAFE; color: #1D4ED8; border: 1px solid #BFDBFE; }
+        .ss-flag-high { background: #FFE4E6; color: #BE123C; border: 1px solid #FECDD3; }
+
+        .ss-row-divider {
+            border-top: 1px solid #F1F5F9;
+            margin: 6px 0;
+        }
+
+        /* Detail card */
+        .ss-detail-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            gap: 16px;
+            padding-bottom: 12px;
+            border-bottom: 1px solid #E2E8F0;
+            margin-bottom: 12px;
+        }
+        .ss-detail-amount {
+            font-size: 24px;
+            font-weight: 800;
+            color: #0F172A;
+            font-variant-numeric: tabular-nums;
+        }
+        .ss-flag-box {
+            border-radius: 10px;
+            padding: 10px 14px;
+            margin-bottom: 8px;
+            font-size: 13px;
+        }
+        .ss-flag-box-high {
+            background: #FFF1F2;
+            border: 1px solid #FECDD3;
+            color: #9F1239;
+        }
+        .ss-flag-box-medium {
+            background: #FFFBEB;
+            border: 1px solid #FDE68A;
+            color: #92400E;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
 
 
 def _init_session_state() -> None:
     defaults = {
-        "explorer_search": "",
-        "explorer_depts": [],
-        "explorer_cats": [],
-        "explorer_months": [],
-        "explorer_modes": [],
-        "explorer_flag_filter": "All",
-        "explorer_statuses": [],
-        "explorer_sort_label": "Date (Newest first)",
-        "explorer_selected_claim_id": None,
+        "ce_search": "",
+        "ce_category": "All categories",
+        "ce_department": "All departments",
+        "ce_status": "All statuses",
+        "ce_flag": "All flags",
+        "ce_month": "All months",
+        "ce_sort_by": "claim_date",
+        "ce_sort_desc": True,
+        "ce_page": 1,
+        "ce_selected_claim_id": None,
     }
     for key, val in defaults.items():
         if key not in st.session_state:
@@ -65,14 +264,28 @@ def _init_session_state() -> None:
 
 
 def _reset_filters() -> None:
-    st.session_state["explorer_search"] = ""
-    st.session_state["explorer_depts"] = []
-    st.session_state["explorer_cats"] = []
-    st.session_state["explorer_months"] = []
-    st.session_state["explorer_modes"] = []
-    st.session_state["explorer_flag_filter"] = "All"
-    st.session_state["explorer_statuses"] = []
-    st.session_state["explorer_sort_label"] = "Date (Newest first)"
+    st.session_state["ce_search"] = ""
+    st.session_state["ce_category"] = "All categories"
+    st.session_state["ce_department"] = "All departments"
+    st.session_state["ce_status"] = "All statuses"
+    st.session_state["ce_flag"] = "All flags"
+    st.session_state["ce_month"] = "All months"
+    st.session_state["ce_page"] = 1
+
+
+def _toggle_sort(col_key: str) -> None:
+    if st.session_state["ce_sort_by"] == col_key:
+        st.session_state["ce_sort_desc"] = not st.session_state["ce_sort_desc"]
+    else:
+        st.session_state["ce_sort_by"] = col_key
+        st.session_state["ce_sort_desc"] = col_key in ("claim_date", "amount_inr")
+    st.session_state["ce_page"] = 1
+
+
+def _sort_arrow(col_key: str) -> str:
+    if st.session_state["ce_sort_by"] != col_key:
+        return "⇅"
+    return "↓" if st.session_state["ce_sort_desc"] else "↑"
 
 
 @st.cache_data(ttl=15, show_spinner=False)
@@ -80,249 +293,356 @@ def _cached_load_claims() -> tuple[List[Dict[str, Any]], str]:
     return load_claims_data()
 
 
-def _flag_summary_badge(claim: Dict[str, Any]) -> str:
-    flags = claim.get("flags") or []
+def _status_pill_html(status: str) -> str:
+    normalized = (status or "Pending").strip()
+    css_cls = {
+        "Pending": "ss-status-pending",
+        "Approved": "ss-status-approved",
+        "Rejected": "ss-status-rejected",
+    }.get(normalized, "ss-status-pending")
+    return f'<span class="ss-pill {css_cls}">● {escape_html(normalized)}</span>'
+
+
+def _flags_pills_html(flags: List[Dict[str, Any]]) -> str:
     if not flags:
-        return "Clean"
-    labels: List[str] = []
-    if claim.get("is_duplicate"):
-        labels.append("Duplicate")
-    non_dup = [f for f in flags if f.get("code") != "DUPLICATE_CLAIM"]
-    if non_dup:
-        labels.append(f"{len(non_dup)} Policy")
-    return f"{len(flags)} Flag(s): " + " + ".join(labels)
+        return ""
+    pills: List[str] = []
+    for flag in flags:
+        code = flag.get("code", "")
+        if code == "DUPLICATE_CLAIM":
+            pills.append('<span class="ss-pill ss-flag-duplicate">⧉ Duplicate</span>')
+        elif code == "HIGH_VALUE_FINANCE_REVIEW":
+            pills.append('<span class="ss-pill ss-flag-high">◆ High Value</span>')
+        else:
+            pills.append('<span class="ss-pill ss-flag-policy">⚠ Policy Violation</span>')
+    return "".join(pills)
 
 
-def _render_claim_detail(claim: Dict[str, Any], all_claims_by_id: Dict[str, Dict[str, Any]]) -> None:
-    """Render the selected claim's full metadata, policy flags, duplicates, and review status."""
-    st.subheader(f"Claim Detail — {claim['claim_id']}")
-
-    top_left, top_right = st.columns([2, 1])
-    with top_left:
-        st.markdown(f"**{claim['employee_name']}** (`{claim['employee_id']}`) · {claim['department']}")
-        st.caption(f"Submitted on **{claim['claim_date']}** via **{claim['payment_mode']}**")
-    with top_right:
-        st.metric("Claim Amount", format_inr(claim["amount_inr"]))
-
-    c1, c2, c3 = st.columns(3)
-    with c1:
-        cat_label = claim["category"] if claim.get("category") else "Uncategorised (Needs AI)"
-        if claim.get("ai_categorised"):
-            cat_label = f"{cat_label} (AI)"
-        st.text_input("Category", value=cat_label, disabled=True, key=f"det_cat_{claim['claim_id']}")
-    with c2:
-        st.text_input("Merchant", value=claim["merchant"], disabled=True, key=f"det_merch_{claim['claim_id']}")
-    with c3:
-        st.text_input(
-            "Review Status",
-            value=claim.get("review_status") or "Pending",
-            disabled=True,
-            key=f"det_status_{claim['claim_id']}",
+def _render_sidebar_chrome(total_claims: int, flagged_pending: int, data_source: str) -> None:
+    with st.sidebar:
+        st.markdown(
+            f"""
+            <div class="ss-brand">
+                <div class="ss-brand-icon">₹</div>
+                <div>
+                    <div class="ss-brand-title">SpendSense</div>
+                    <div class="ss-brand-sub">Expense Claim Analyser</div>
+                </div>
+            </div>
+            <div style="font-size:12px; color:#94A3B8; padding: 0 4px 8px 4px;">
+                Flagged pending review: <strong style="color:#5EEAD4;">{flagged_pending}</strong>
+            </div>
+            <div class="ss-sidebar-footer">
+                <div style="color:#94A3B8; font-size:11px;">Active dataset</div>
+                <div style="color:#FFFFFF; font-weight:700; margin:2px 0;">{escape_html(data_source)}</div>
+                <div style="color:#94A3B8; font-size:11px;">{total_claims} claims · Finance Reviewer</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
         )
 
-    st.text_area(
-        "Description",
-        value=claim["description"],
-        height=70,
-        disabled=True,
-        key=f"det_desc_{claim['claim_id']}",
-    )
 
-    st.markdown("#### Policy & Duplicate Flags")
+def _render_claim_detail_card(
+    claim: Dict[str, Any],
+    all_claims_by_id: Dict[str, Dict[str, Any]],
+) -> None:
+    """Render detailed claim inspection card styled like the SpendSense Decision/Detail card."""
     flags = claim.get("flags") or []
+    status = claim.get("review_status") or "Pending"
+    cat_html = (
+        escape_html(claim["category"])
+        if claim.get("category")
+        else '<span class="ss-uncat">Uncategorised (Pending AI)</span>'
+    )
+    if claim.get("ai_categorised"):
+        cat_html += ' <span class="ss-pill ss-flag-duplicate">AI Suggested</span>'
+
+    st.markdown('<div class="ss-card">', unsafe_allow_html=True)
+    head_left, head_right = st.columns([5, 1])
+    with head_left:
+        st.markdown(
+            f"""
+            <div class="ss-detail-header">
+                <div>
+                    <div class="ss-cell-sub">{escape_html(claim['claim_id'])} · {escape_html(format_display_date(claim['claim_date']))}</div>
+                    <div style="font-size:20px; font-weight:700; color:#0F172A;">{escape_html(claim['employee_name'])} <span class="ss-cell-sub">({escape_html(claim['employee_id'])})</span></div>
+                    <div class="ss-cell-sub">{escape_html(claim['department'])} · {escape_html(claim['description'])}</div>
+                </div>
+                <div style="text-align:right;">
+                    <div class="ss-detail-amount">{escape_html(format_inr(claim['amount_inr']))}</div>
+                    <div style="margin-top:4px;">{_status_pill_html(status)} {_flags_pills_html(flags)}</div>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    with head_right:
+        if st.button("✕ Close", key="close_detail_btn", width="stretch"):
+            st.session_state["ce_selected_claim_id"] = None
+            st.rerun()
+
+    m1, m2, m3 = st.columns(3)
+    with m1:
+        st.markdown(f"<div class='ss-cell-sub'>Category</div><div class='ss-cell-main'>{cat_html}</div>", unsafe_allow_html=True)
+    with m2:
+        st.markdown(
+            f"<div class='ss-cell-sub'>Merchant</div><div class='ss-cell-main'>{escape_html(claim['merchant'])}</div>",
+            unsafe_allow_html=True,
+        )
+    with m3:
+        st.markdown(
+            f"<div class='ss-cell-sub'>Payment Mode</div><div class='ss-cell-main'>{escape_html(claim['payment_mode'])}</div>",
+            unsafe_allow_html=True,
+        )
+
+    st.markdown("<div style='height:10px;'></div>", unsafe_allow_html=True)
+    st.markdown("**Policy & Duplicate Flags**")
     if not flags:
         st.success("No policy violations or duplicate flags detected for this claim.")
     else:
-        for idx, flag in enumerate(flags, start=1):
-            severity = str(flag.get("severity", "medium")).upper()
+        for flag in flags:
+            severity = str(flag.get("severity", "medium")).lower()
+            box_cls = "ss-flag-box-high" if severity == "high" else "ss-flag-box-medium"
             code = flag.get("code", "FLAG")
             reason = flag.get("reason", "")
-            if severity == "HIGH":
-                st.error(f"**Flag {idx} [{code}]** — {reason}")
-            else:
-                st.warning(f"**Flag {idx} [{code}]** — {reason}")
+            st.markdown(
+                f'<div class="ss-flag-box {box_cls}"><strong>{escape_html(code)}</strong> — {escape_html(reason)}</div>',
+                unsafe_allow_html=True,
+            )
 
         dup_ids = claim.get("duplicate_of") or []
         if dup_ids:
-            with st.expander("Inspect Matching Duplicate Claim(s)", expanded=True):
-                for dup_id in dup_ids:
-                    match = all_claims_by_id.get(dup_id)
-                    if match:
-                        st.markdown(
-                            f"- **`{match['claim_id']}`**: {match['employee_name']} (`{match['employee_id']}`) · "
-                            f"{match['claim_date']} · {match['merchant']} · {format_inr(match['amount_inr'])} "
-                            f"(Status: **{match.get('review_status', 'Pending')}**)"
-                        )
-                    else:
-                        st.markdown(f"- **`{dup_id}`**")
+            st.markdown("**Matching Duplicate Claim(s)**")
+            for dup_id in dup_ids:
+                match = all_claims_by_id.get(dup_id)
+                if match:
+                    st.info(
+                        f"**{match['claim_id']}** · {match['employee_name']} ({match['employee_id']}) · "
+                        f"{format_display_date(match['claim_date'])} · {match['merchant']} · "
+                        f"{format_inr(match['amount_inr'])} · Status: **{match.get('review_status', 'Pending')}**"
+                    )
 
-    st.markdown("#### Reviewer Decision")
-    status = claim.get("review_status") or "Pending"
     comment = claim.get("review_comment") or ""
+    st.markdown("**Reviewer Comment**")
     if status == "Approved":
-        st.success(f"**Approved** — {comment or 'No reviewer comment recorded.'}")
+        st.success(comment or "Approved by Finance Reviewer.")
     elif status == "Rejected":
-        st.error(f"**Rejected** — {comment or 'No reviewer comment recorded.'}")
+        st.error(comment or "Rejected by Finance Reviewer.")
     else:
-        st.info("**Pending Finance Review** — Open the **Policy Review** page to approve or reject this claim.")
+        st.caption(comment or "Pending Finance Review — open **Policy Review** to approve or reject.")
+
+    st.markdown("</div>", unsafe_allow_html=True)
 
 
 def main() -> None:
     _init_session_state()
-
-    header_col, action_col = st.columns([4, 1])
-    with header_col:
-        st.title("🔎 Claims Explorer")
-        st.caption("Search, filter, sort, and inspect every expense claim alongside policy and duplicate flags.")
-    with action_col:
-        st.write("")
-        if st.button("🔄 Refresh Data", width="stretch"):
-            _cached_load_claims.clear()
-            st.rerun()
+    _inject_spendsense_css()
 
     all_claims, data_source = _cached_load_claims()
     if not all_claims:
         st.error("No expense claims found. Upload `expense_claims.csv` on the Upload & Overview page.")
         return
 
-    st.caption(f"Data source: `{data_source}` · Loaded **{len(all_claims)}** claims")
+    flagged_pending = sum(
+        1 for c in all_claims if c.get("is_flagged") and (c.get("review_status") or "Pending") == "Pending"
+    )
+    _render_sidebar_chrome(len(all_claims), flagged_pending, data_source)
 
     options = get_filter_options(all_claims)
 
-    # Search & Quick Actions Bar
-    search_col, flag_col, sort_col, reset_col = st.columns([2.4, 1.4, 1.4, 0.8])
-    with search_col:
+    # Top Title Row
+    hdr_l, hdr_r = st.columns([4, 1.3])
+    with hdr_l:
+        st.markdown('<h1 class="ss-page-title">Claims Explorer</h1>', unsafe_allow_html=True)
+    with hdr_r:
+        r1, r2 = st.columns(2)
+        with r1:
+            if st.button("🔄 Refresh", width="stretch"):
+                _cached_load_claims.clear()
+                st.rerun()
+        with r2:
+            if st.button("Reset", on_click=_reset_filters, width="stretch"):
+                st.rerun()
+
+    # Filter Bar matching Image 1
+    c_search, c_cat, c_dept, c_stat, c_flag = st.columns([2.2, 1.3, 1.3, 1.2, 1.3])
+    with c_search:
         st.text_input(
-            "Search Claims",
-            key="explorer_search",
-            placeholder="Search employee name/ID, merchant, claim ID, or description...",
+            "Search",
+            key="ce_search",
+            label_visibility="collapsed",
+            placeholder="🔍 Search employee, merchant, claim ID...",
         )
-    with flag_col:
-        st.selectbox("Flag Filter", options=FLAG_FILTER_OPTIONS, key="explorer_flag_filter")
-    with sort_col:
-        st.selectbox("Sort By", options=list(SORT_OPTIONS.keys()), key="explorer_sort_label")
-    with reset_col:
-        st.write("")
-        st.write("")
-        st.button("Clear", on_click=_reset_filters, width="stretch")
+    with c_cat:
+        st.selectbox(
+            "Category",
+            options=["All categories"] + options["categories"],
+            key="ce_category",
+            label_visibility="collapsed",
+        )
+    with c_dept:
+        st.selectbox(
+            "Department",
+            options=["All departments"] + options["departments"],
+            key="ce_department",
+            label_visibility="collapsed",
+        )
+    with c_stat:
+        st.selectbox(
+            "Status",
+            options=["All statuses"] + options["review_statuses"],
+            key="ce_status",
+            label_visibility="collapsed",
+        )
+    with c_flag:
+        st.selectbox(
+            "Flags",
+            options=list(FLAG_DROPDOWN_MAP.keys()),
+            key="ce_flag",
+            label_visibility="collapsed",
+        )
 
-    with st.expander("More Filters (Department, Category, Month, Payment Mode, Review Status)", expanded=True):
-        f1, f2, f3, f4, f5 = st.columns(5)
-        with f1:
-            st.multiselect("Department", options=options["departments"], key="explorer_depts")
-        with f2:
-            st.multiselect("Category", options=options["categories"], key="explorer_cats")
-        with f3:
-            st.multiselect("Month", options=options["months"], key="explorer_months")
-        with f4:
-            st.multiselect("Payment Mode", options=options["payment_modes"], key="explorer_modes")
-        with f5:
-            st.multiselect("Review Status", options=options["review_statuses"], key="explorer_statuses")
-
-    sort_by, descending = SORT_OPTIONS[st.session_state["explorer_sort_label"]]
+    # Query claims
     filtered_claims = apply_explorer_query(
         all_claims,
-        search=st.session_state["explorer_search"],
-        departments=st.session_state["explorer_depts"],
-        categories=st.session_state["explorer_cats"],
-        months=st.session_state["explorer_months"],
-        payment_modes=st.session_state["explorer_modes"],
-        flag_filter=st.session_state["explorer_flag_filter"],
-        review_statuses=st.session_state["explorer_statuses"],
-        sort_by=sort_by,
-        descending=descending,
+        search=st.session_state["ce_search"],
+        departments=None if st.session_state["ce_department"] == "All departments" else [st.session_state["ce_department"]],
+        categories=None if st.session_state["ce_category"] == "All categories" else [st.session_state["ce_category"]],
+        months=None if st.session_state["ce_month"] == "All months" else [st.session_state["ce_month"]],
+        flag_filter=FLAG_DROPDOWN_MAP[st.session_state["ce_flag"]],
+        review_statuses=None if st.session_state["ce_status"] == "All statuses" else [st.session_state["ce_status"]],
+        sort_by=st.session_state["ce_sort_by"],
+        descending=st.session_state["ce_sort_desc"],
     )
 
-    # KPI Summary Strip
-    total_spend = sum(int(c["amount_inr"]) for c in filtered_claims)
-    flagged_count = sum(1 for c in filtered_claims if c.get("is_flagged"))
-    dup_count = sum(1 for c in filtered_claims if c.get("is_duplicate"))
-    uncat_count = sum(1 for c in filtered_claims if not (c.get("category") or "").strip())
-
-    k1, k2, k3, k4, k5 = st.columns(5)
-    k1.metric("Matching Claims", f"{len(filtered_claims)} / {len(all_claims)}")
-    k2.metric("Matching Spend", format_inr(total_spend))
-    k3.metric("Flagged Claims", flagged_count)
-    k4.metric("Duplicates", dup_count)
-    k5.metric("Uncategorised", uncat_count)
-
-    if not filtered_claims:
-        st.info("No claims match the current search and filter criteria. Click **Clear** to reset filters.")
-        return
-
-    # Table + Export Header
-    tbl_hdr_left, tbl_hdr_right = st.columns([3, 1])
-    with tbl_hdr_left:
-        st.markdown("#### Claims Table *(click any row to inspect details & flags below)*")
-    with tbl_hdr_right:
+    sub_l, sub_m, sub_r = st.columns([2.5, 1.2, 1.1])
+    with sub_l:
+        flagged_in_view = sum(1 for c in filtered_claims if c.get("is_flagged"))
+        spend_in_view = sum(int(c["amount_inr"]) for c in filtered_claims)
+        st.markdown(
+            f'<div class="ss-page-sub">{len(filtered_claims)} of {len(all_claims)} claims · '
+            f'{format_inr(spend_in_view)} · {flagged_in_view} flagged</div>',
+            unsafe_allow_html=True,
+        )
+    with sub_m:
+        st.selectbox(
+            "Month",
+            options=["All months"] + options["months"],
+            key="ce_month",
+            label_visibility="collapsed",
+        )
+    with sub_r:
         st.download_button(
-            "⬇️ Export Filtered CSV",
+            "⬇ Export CSV",
             data=claims_to_csv_bytes(filtered_claims),
             file_name="spendsense_claims_filtered.csv",
             mime="text/csv",
             width="stretch",
         )
 
-    table_rows = [
-        {
-            "Claim ID": c["claim_id"],
-            "Date": c["claim_date"],
-            "Employee": f"{c['employee_name']} ({c['employee_id']})",
-            "Department": c["department"],
-            "Category": c["category"] if c.get("category") else "⚠️ Uncategorised",
-            "Merchant": c["merchant"],
-            "Amount (INR)": int(c["amount_inr"]),
-            "Payment": c["payment_mode"],
-            "Flags": _flag_summary_badge(c),
-            "Review": c.get("review_status") or "Pending",
-        }
-        for c in filtered_claims
-    ]
-    df = pd.DataFrame(table_rows)
+    if not filtered_claims:
+        st.info("No claims match your current filters. Click **Reset** to show all claims.")
+        return
 
-    event = st.dataframe(
-        df,
-        width="stretch",
-        hide_index=True,
-        on_select="rerun",
-        selection_mode="single-row",
-        column_config={
-            "Amount (INR)": st.column_config.NumberColumn("Amount (₹)", format="₹%d"),
-        },
-        height=380,
-    )
+    # Pagination
+    total_pages = max(1, math.ceil(len(filtered_claims) / PAGE_SIZE))
+    if st.session_state["ce_page"] > total_pages:
+        st.session_state["ce_page"] = 1
+    page = st.session_state["ce_page"]
+    start_idx = (page - 1) * PAGE_SIZE
+    page_claims = filtered_claims[start_idx : start_idx + PAGE_SIZE]
 
-    selected_claim: Dict[str, Any] = filtered_claims[0]
-    selected_rows = event.selection.rows if event and hasattr(event, "selection") else []
-    if selected_rows:
-        row_idx = selected_rows[0]
-        if 0 <= row_idx < len(filtered_claims):
-            selected_claim = filtered_claims[row_idx]
-            st.session_state["explorer_selected_claim_id"] = selected_claim["claim_id"]
-    else:
-        # Allow quick dropdown selection or preserve previous selection if still in filtered list
-        filtered_ids = [c["claim_id"] for c in filtered_claims]
-        prev_id = st.session_state.get("explorer_selected_claim_id")
-        default_idx = filtered_ids.index(prev_id) if prev_id in filtered_ids else 0
-        chosen_id = st.selectbox(
-            "Or jump directly to a Claim ID",
-            options=filtered_ids,
-            index=default_idx,
-            format_func=lambda cid: next(
-                (
-                    f"{c['claim_id']} — {c['employee_name']} · {c['merchant']} · {format_inr(c['amount_inr'])}"
-                    for c in filtered_claims
-                    if c["claim_id"] == cid
-                ),
-                cid,
-            ),
+    # Claims Table Card
+    st.markdown('<div class="ss-card">', unsafe_allow_html=True)
+
+    col_widths = [1.05, 1.55, 1.15, 1.15, 1.75, 0.95, 1.15, 1.65]
+    h_cols = st.columns(col_widths)
+    for idx, (col_key, col_label) in enumerate(SORTABLE_HEADERS):
+        with h_cols[idx]:
+            if st.button(f"{col_label} {_sort_arrow(col_key)}", key=f"sort_{col_key}", width="stretch"):
+                _toggle_sort(col_key)
+                st.rerun()
+    with h_cols[4]:
+        st.markdown("<div class='ss-cell-sub' style='padding-top:8px; font-weight:600;'>Category / Merchant</div>", unsafe_allow_html=True)
+    with h_cols[5]:
+        if st.button(f"Amount {_sort_arrow('amount_inr')}", key="sort_amount_inr", width="stretch"):
+            _toggle_sort("amount_inr")
+            st.rerun()
+    with h_cols[6]:
+        st.markdown("<div class='ss-cell-sub' style='padding-top:8px; font-weight:600;'>Status</div>", unsafe_allow_html=True)
+    with h_cols[7]:
+        st.markdown("<div class='ss-cell-sub' style='padding-top:8px; font-weight:600;'>Flags</div>", unsafe_allow_html=True)
+
+    for claim in page_claims:
+        st.markdown('<div class="ss-row-divider"></div>', unsafe_allow_html=True)
+        r_cols = st.columns(col_widths)
+        is_selected = st.session_state["ce_selected_claim_id"] == claim["claim_id"]
+
+        with r_cols[0]:
+            btn_label = f"▸ {claim['claim_id']}" if is_selected else claim["claim_id"]
+            if st.button(btn_label, key=f"row_{claim['claim_id']}", width="stretch"):
+                st.session_state["ce_selected_claim_id"] = claim["claim_id"]
+                st.rerun()
+        with r_cols[1]:
+            st.markdown(
+                f"<div class='ss-cell-main'>{escape_html(claim['employee_name'])}</div>"
+                f"<div class='ss-cell-sub'>{escape_html(claim['employee_id'])}</div>",
+                unsafe_allow_html=True,
+            )
+        with r_cols[2]:
+            st.markdown(f"<div class='ss-cell-plain'>{escape_html(claim['department'])}</div>", unsafe_allow_html=True)
+        with r_cols[3]:
+            st.markdown(
+                f"<div class='ss-cell-plain'>{escape_html(format_display_date(claim['claim_date']))}</div>",
+                unsafe_allow_html=True,
+            )
+        with r_cols[4]:
+            cat_markup = (
+                f"<div class='ss-cell-main'>{escape_html(claim['category'])}</div>"
+                if claim.get("category")
+                else "<div class='ss-uncat'>Uncategorised</div>"
+            )
+            st.markdown(
+                f"{cat_markup}<div class='ss-cell-sub'>{escape_html(claim['merchant'])}</div>",
+                unsafe_allow_html=True,
+            )
+        with r_cols[5]:
+            st.markdown(
+                f"<div class='ss-cell-amount'>{escape_html(format_inr(claim['amount_inr']))}</div>",
+                unsafe_allow_html=True,
+            )
+        with r_cols[6]:
+            st.markdown(_status_pill_html(claim.get("review_status") or "Pending"), unsafe_allow_html=True)
+        with r_cols[7]:
+            st.markdown(_flags_pills_html(claim.get("flags") or []), unsafe_allow_html=True)
+
+    st.markdown("</div>", unsafe_allow_html=True)
+
+    # Pagination Footer
+    p1, p2, p3 = st.columns([1, 2, 1])
+    with p1:
+        if st.button("← Previous", disabled=(page <= 1), width="stretch"):
+            st.session_state["ce_page"] = page - 1
+            st.rerun()
+    with p2:
+        st.markdown(
+            f"<div style='text-align:center; color:#64748B; font-size:13px; padding-top:8px;'>"
+            f"Showing {start_idx + 1}–{min(start_idx + PAGE_SIZE, len(filtered_claims))} of {len(filtered_claims)} · "
+            f"Page {page} of {total_pages}</div>",
+            unsafe_allow_html=True,
         )
-        st.session_state["explorer_selected_claim_id"] = chosen_id
-        selected_claim = next(c for c in filtered_claims if c["claim_id"] == chosen_id)
+    with p3:
+        if st.button("Next →", disabled=(page >= total_pages), width="stretch"):
+            st.session_state["ce_page"] = page + 1
+            st.rerun()
 
-    st.divider()
+    # Selected Claim Detail Inspector
     all_claims_by_id = {c["claim_id"]: c for c in all_claims}
-    _render_claim_detail(selected_claim, all_claims_by_id)
+    selected_id = st.session_state.get("ce_selected_claim_id")
+    if selected_id and selected_id in all_claims_by_id:
+        _render_claim_detail_card(all_claims_by_id[selected_id], all_claims_by_id)
+    else:
+        st.caption("Tip: Click any **Claim ID** in the table above to inspect full claim details, policy limits, and duplicate matches.")
 
 
 if __name__ == "__main__":

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import csv
+import html
 import io
 import json
 import os
 import sqlite3
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -28,6 +30,23 @@ from backend.app.services.claim_query_service import (  # noqa: E402
 DEFAULT_CLAIMS_CSV = REPO_ROOT / "P1_SpendSense_Data" / "expense_claims.csv"
 DEFAULT_POLICY_CSV = REPO_ROOT / "P1_SpendSense_Data" / "expense_policy.csv"
 DEFAULT_SQLITE_PATH = REPO_ROOT / "spendsense.db"
+
+
+def format_display_date(iso_date: str) -> str:
+    """Format YYYY-MM-DD as '29 Nov 2026' to match the SpendSense UI."""
+    raw = str(iso_date or "").strip()
+    if not raw:
+        return ""
+    try:
+        dt = datetime.strptime(raw[:10], "%Y-%m-%d")
+        return dt.strftime("%d %b %Y")
+    except ValueError:
+        return raw
+
+
+def escape_html(text: Any) -> str:
+    """Safely escape text before rendering inside custom HTML blocks."""
+    return html.escape(str(text or ""), quote=True)
 
 
 def format_inr(amount: int) -> str:
