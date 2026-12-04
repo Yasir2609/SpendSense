@@ -67,10 +67,30 @@ def _inject_styles() -> None:
         [data-testid="stHeader"] {
             background-color: #F7F8F6 !important;
         }
-        [data-testid="stToolbar"],
         .stDeployButton,
-        #MainMenu {
+        .stAppDeployButton,
+        [data-testid="stAppDeployButton"],
+        #MainMenu,
+        [data-testid="stMainMenu"] {
             display: none !important;
+        }
+        [data-testid="stExpandSidebarButton"],
+        [data-testid="collapsedControl"],
+        [data-testid="stSidebarCollapseButton"] {
+            visibility: visible !important;
+            opacity: 1 !important;
+        }
+        [data-testid="stExpandSidebarButton"] button,
+        [data-testid="collapsedControl"] button {
+            background-color: #FFFFFF !important;
+            color: #111827 !important;
+            border: 1px solid #D1D5DB !important;
+            border-radius: 8px !important;
+        }
+        [data-testid="stExpandSidebarButton"] svg,
+        [data-testid="collapsedControl"] svg {
+            fill: #111827 !important;
+            color: #111827 !important;
         }
         [data-testid="stMain"] p,
         [data-testid="stMain"] span,
