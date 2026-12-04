@@ -19,8 +19,6 @@ from backend.app.schemas.dashboard import (
 from backend.app.schemas.review import ClaimRecord, PolicyFlag, ReviewDecision, ReviewStatus
 from backend.app.services.duplicate_service import find_duplicate_groups
 from backend.app.services.policy_service import (
-    DEFAULT_CLAIMS_PATH,
-    DEFAULT_POLICY_PATH,
     evaluate_all_claims,
     load_claims_from_csv,
     load_policy_rules,
@@ -53,8 +51,8 @@ class DashboardService:
         claims_csv_path: Optional[Path] = None,
         policy_csv_path: Optional[Path] = None,
     ) -> None:
-        self.claims_csv_path = claims_csv_path or DEFAULT_CLAIMS_PATH
-        self.policy_csv_path = policy_csv_path or DEFAULT_POLICY_PATH
+        self.claims_csv_path = claims_csv_path
+        self.policy_csv_path = policy_csv_path
 
     def _load_claims_and_decisions(
         self,
@@ -73,7 +71,7 @@ class DashboardService:
             claims = review_svc.load_claims()
             decisions = review_svc.get_all_decisions()
         except Exception:
-            claims = load_claims_from_csv(self.claims_csv_path)
+            claims = load_claims_from_csv(self.claims_csv_path) if self.claims_csv_path else []
 
         return claims, decisions, len(rules)
 
@@ -170,7 +168,7 @@ class DashboardService:
 
         dataset_name = (
             self.claims_csv_path.name
-            if self.claims_csv_path.exists()
+            if self.claims_csv_path and self.claims_csv_path.exists()
             else "Active dataset"
         )
 

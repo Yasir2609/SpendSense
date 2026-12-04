@@ -166,6 +166,7 @@ def load_claims_data(api_base_url: Optional[str] = None) -> Tuple[List[Dict[str,
         db_path=db_path,
         claims_csv_path=DEFAULT_CLAIMS_CSV,
         policy_csv_path=DEFAULT_POLICY_CSV,
+        use_csv_fallback=False,
     )
 
     claims, synced_policy_api = _overlay_policy_reviews_from_api(claims, resolved_api)

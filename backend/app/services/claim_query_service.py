@@ -202,6 +202,7 @@ def load_claims_from_sqlite_or_csv(
     db_path: Path,
     claims_csv_path: Path,
     policy_csv_path: Optional[Path] = None,
+    use_csv_fallback: bool = True,
 ) -> Tuple[List[Dict[str, Any]], str]:
     """Load claims from Yasir's SQLite tables when populated, otherwise CSV, and overlay Member 4 reviews."""
     limits, high_value_limit = (
@@ -211,7 +212,11 @@ def load_claims_from_sqlite_or_csv(
     )
 
     claims: Optional[List[Dict[str, Any]]] = None
-    source_label = f"CSV Data Pack ({claims_csv_path.name})"
+    source_label = (
+        f"CSV Data Pack ({claims_csv_path.name})"
+        if use_csv_fallback
+        else "No dataset loaded"
+    )
 
     if db_path.exists():
         try:
@@ -241,8 +246,10 @@ def load_claims_from_sqlite_or_csv(
         except sqlite3.Error:
             claims = None
 
-    if claims is None:
+    if claims is None and use_csv_fallback:
         claims = load_claims_from_csv(claims_csv_path, policy_csv_path)
+    elif claims is None:
+        claims = []
 
     claims = overlay_policy_reviews(claims, db_path)
     return claims, source_label

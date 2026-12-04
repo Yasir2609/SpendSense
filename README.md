@@ -36,7 +36,7 @@ Review decisions persist in SQLite and are shared between Policy Review and Clai
 
 ## Sample data
 
-The `P1_SpendSense_Data` folder contains `expense_claims.csv` and `expense_policy.csv`. The claims file has 156 claims from September through November 2026, covering 20 employees and 5 departments. It includes 8 missing categories, 4 duplicate matches, and 2 claims over ₹25,000.
+The `P1_SpendSense_Data` folder contains optional sample files, `expense_claims.csv` and `expense_policy.csv`. They are not loaded automatically. A fresh installation starts with an empty dataset; upload the CSV files on Upload and Overview to populate the app.
 
 ## Tech stack
 

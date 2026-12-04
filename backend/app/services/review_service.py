@@ -99,7 +99,7 @@ class ReviewService:
         return self._session_factory(), True
 
     def load_claims(self, session: Optional[Session] = None) -> List[ClaimRecord]:
-        """Load claims from SQLite `claims` table if populated, else fallback to CSV."""
+        """Load uploaded claims from SQLite, or an explicitly supplied CSV."""
         db, should_close = self._get_session(session)
         try:
             inspector = inspect(self.engine)
@@ -146,7 +146,11 @@ class ReviewService:
             if should_close:
                 db.close()
 
-        return load_claims_from_csv(self.claims_csv_path)
+        # The bundled CSV is a sample users may upload, not an implicit dataset.
+        # Keep explicit CSV injection available for callers and tests.
+        if self.claims_csv_path is not None:
+            return load_claims_from_csv(self.claims_csv_path)
+        return []
 
     def get_all_decisions(self, session: Optional[Session] = None) -> Dict[str, ReviewDecision]:
         """Load all persisted review decisions keyed by claim_id."""

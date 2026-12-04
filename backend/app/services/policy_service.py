@@ -1,6 +1,8 @@
 """Policy rule evaluation service using Pandas for Member 4: Policy Review."""
 
 import re
+import os
+import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -37,9 +39,50 @@ def load_policy_rules(
     policy_csv_path: Optional[Path] = None,
 ) -> Tuple[List[PolicyRule], PolicyLimits]:
     """Load policy rules and numeric thresholds from expense_policy.csv using Pandas."""
-    path = Path(policy_csv_path) if policy_csv_path else DEFAULT_POLICY_PATH
     rules: List[PolicyRule] = []
     limits_kwargs: Dict[str, int] = {}
+
+    if policy_csv_path is None:
+        # Policy rows are active only after upload. Never preload the bundled sample.
+        database_url = os.getenv("DATABASE_URL", "sqlite:///./spendsense.db")
+        if database_url.startswith("sqlite:///"):
+            db_path = Path(database_url.removeprefix("sqlite:///"))
+            if not db_path.is_absolute():
+                db_path = (REPO_ROOT / db_path).resolve()
+            if db_path.exists():
+                try:
+                    with sqlite3.connect(str(db_path)) as conn:
+                        exists = conn.execute(
+                            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='policy_rules'"
+                        ).fetchone()
+                        if exists:
+                            rows = conn.execute(
+                                "SELECT category, rule, limit_inr FROM policy_rules ORDER BY id"
+                            ).fetchall()
+                            for category, rule_text, raw_limit in rows:
+                                limit_val = int(raw_limit) if raw_limit is not None else None
+                                rules.append(
+                                    PolicyRule(
+                                        category=category,
+                                        rule=rule_text,
+                                        limit_inr=limit_val,
+                                    )
+                                )
+                                if limit_val is not None:
+                                    limit_fields = {
+                                        "Meals": "meals_limit",
+                                        "Travel - Local": "local_travel_limit",
+                                        "Hotel": "hotel_limit_per_night",
+                                        "Any": "finance_review_limit",
+                                    }
+                                    field_name = limit_fields.get(category)
+                                    if field_name:
+                                        limits_kwargs[field_name] = limit_val
+                except sqlite3.Error:
+                    pass
+        return rules, PolicyLimits(**limits_kwargs)
+
+    path = Path(policy_csv_path)
 
     if not path.exists():
         return rules, PolicyLimits()
